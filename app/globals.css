@@ -188,11 +188,17 @@ body {
   }
 
   .point-label,
-  .load-label {
+  .load-label,
+  .dimension-label {
     fill: var(--drawing);
     font-family: var(--font-geist-mono), monospace;
     font-size: 2.8px;
     font-weight: 650;
+  }
+
+  .dimension-label {
+    fill: var(--muted-foreground);
+    font-weight: 550;
   }
 
   .load-label {
