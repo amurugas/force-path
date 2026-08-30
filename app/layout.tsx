@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 
+const siteUrl = 'https://force-path-diaphragm.lifeisvr.chatgpt.site';
+
 const geistSans = Geist({
   variable: '--font-geist-sans',
   subsets: ['latin'],
@@ -13,9 +15,31 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: 'Force Path — Diaphragm Mechanics Made Visible',
   description:
     'An interactive educational sandbox for rigid-diaphragm force distribution, stiffness, and torsion.',
+  openGraph: {
+    title: 'Force Path',
+    description: 'Rigid-diaphragm mechanics, made visible.',
+    type: 'website',
+    url: siteUrl,
+    siteName: 'Force Path',
+    images: [
+      {
+        url: `${siteUrl}/og.png`,
+        width: 1740,
+        height: 870,
+        alt: 'Force Path structural plan showing center of mass, center of stiffness, and force arrows',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Force Path',
+    description: 'Rigid-diaphragm mechanics, made visible.',
+    images: [`${siteUrl}/og.png`],
+  },
 };
 
 export default function RootLayout({
