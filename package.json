@@ -1,7 +1,13 @@
 {
-  "name": "sites-project",
+  "name": "force-path",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amurugas/force-path.git"
+  },
+  "homepage": "https://force-path-diaphragm.lifeisvr.chatgpt.site/",
   "engines": {
     "node": ">=22.13.0"
   },
@@ -10,7 +16,7 @@
     "build": "vinext build",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "test": "node --experimental-strip-types --test lib/*.test.ts",
-    "lint": "oxlint",
+    "lint": "oxlint app lib/diaphragm.ts",
     "format": "oxfmt"
   },
   "dependencies": {

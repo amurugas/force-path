@@ -796,9 +796,8 @@ function PlanCanvas({
         <svg
           className="h-full min-h-[440px] w-full sm:min-h-[540px]"
           viewBox={`${-drawingMarginX} ${-drawingMarginY} ${model.width + drawingMarginX * 2} ${model.height + drawingMarginY * 2}`}
-          role="img"
-          aria-label={`${title} plan`}
         >
+          <title>{`${title} plan`}</title>
           <defs>
             <marker id={`load-arrow-${mode}`} markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
               <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--force)" />
