@@ -1,62 +1,78 @@
 # Force Path
 
-An interactive rigid-diaphragm force-distribution and torsion intuition tool for structural engineers and students.
+A transparent calculation aid for distributing user-supplied inertial forces through a user-confirmed rigid diaphragm.
 
-[Try the live demo](https://force-path-diaphragm.lifeisvr.chatgpt.site/)
+[Try the current prototype](https://force-path-diaphragm.lifeisvr.chatgpt.site/) · [View the project manifest](PROJECT_MANIFEST.md)
 
 ![Force Path interface](public/og.png)
 
-Force Path makes the load path visible. Define a rectangular floor, place any number of resisting walls, enter the floor weight and loading parameters, then inspect the center of mass, center of rigidity, direct response, torsional response, and resulting force in every wall.
+Force Path is being built for structural engineers who have already established that the rigid-diaphragm assumption is appropriate. The tool focuses on one task: distributing a supplied diaphragm force to vertical resisting elements using their locations and relative stiffnesses.
 
-## What it does
+## Intended calculation scope
 
-- Separates the workflow into Geometry, Loads & COM, and Diaphragm calculation.
-- Supports multiple walls in either principal direction.
-- Lets you move walls with sliders or enter precise coordinates.
-- Calculates the center of mass from the current rectangular floor model.
-- Solves coupled rigid-body translation and rotation instead of relying on a two-wall shortcut.
-- Shows wall-by-wall direct, torsional, and total force contributions.
-- Updates the diagram and results immediately as inputs change.
+The engineer supplies:
+
+- a diaphragm already determined to behave rigidly;
+- the applied inertial force and loading direction;
+- the center of mass;
+- wall locations, resisting directions, and relative stiffnesses; and
+- any user-selected accidental eccentricity.
+
+Force Path calculates:
+
+- the center of rigidity;
+- inherent and user-specified accidental eccentricity;
+- direct and torsional force components for every wall;
+- the total and accidental-eccentricity envelope force for every wall; and
+- force and moment equilibrium checks.
+
+The intended scope is a single-level, linear, rigid diaphragm carrying inertial load without transfer forces.
+
+## Outside the scope
+
+Force Path does not:
+
+- determine seismic or wind demand;
+- verify that the diaphragm qualifies as rigid;
+- calculate transfer forces from discontinuous vertical elements;
+- design diaphragms, collectors, chords, connections, or wall elements;
+- model flexible or semi-rigid diaphragms;
+- model nonlinear response or multi-story interaction; or
+- select code requirements or load combinations for the engineer.
+
+The engineer remains responsible for applicable loads, rigidity classification, stiffness assumptions, sign conventions, load combinations, and design of the complete load path.
+
+## Prototype status
+
+The current interface is a working prototype with three steps: Geometry, Loads & COM, and Diaphragm calculation. It provides an interactive rectangular plan, four editable example walls, a direct COM input, direct/torsional wall-force decomposition, accidental-eccentricity cases, and an equilibrium residual.
+
+The calculation engine already accepts an arbitrary collection of resisting elements. The interface does not yet allow walls to be added or removed. The prototype also still derives force from a demonstration floor-weight coefficient; replacing that with a direct engineer-entered force is the first planned correction.
+
+See [PROJECT_MANIFEST.md](PROJECT_MANIFEST.md) for the prioritized implementation checklist and hackathon release boundary.
 
 ## Engineering model
 
-The current solver treats the floor as an in-plane rigid body with three degrees of freedom: translation in X, translation in Y, and rotation about the vertical axis. Each wall contributes stiffness along its resisting direction.
+The solver treats the diaphragm as an in-plane rigid body with translation in X, translation in Y, and rotation about the vertical axis. Each resisting element contributes stiffness along its axis.
 
-For each wall, the solver constructs a compatibility vector `bᵢ`, assembles the diaphragm stiffness matrix,
+For each element, the solver constructs a compatibility vector `bᵢ`, assembles the stiffness matrix,
 
 ```text
 K = Σ kᵢ bᵢᵀ bᵢ
 ```
 
-solves the rigid-body displacement vector,
+solves the rigid-body response,
 
 ```text
 Kq = P
 ```
 
-and recovers the wall force,
+and recovers element force,
 
 ```text
 fᵢ = kᵢ bᵢ q
 ```
 
-This formulation naturally adapts to more than two walls per direction, provided the wall arrangement creates a stable stiffness matrix.
-
-## Current scope and limitations
-
-Force Path is an educational and preliminary-design aid. It is **not** a substitute for analysis and review by a licensed structural engineer, and its output should not be used as the sole basis for construction documents.
-
-The current version:
-
-- accepts user-supplied floor force and wall stiffness values;
-- assumes linear-elastic wall response and an in-plane rigid diaphragm;
-- analyzes a single rectangular diaphragm level;
-- does not determine code-prescribed seismic or wind loads;
-- does not verify whether the diaphragm qualifies as rigid;
-- does not design collectors, chords, connections, openings, or wall elements;
-- does not model multi-story interaction, nonlinear response, or accidental torsion requirements.
-
-Inputs, units, assumptions, load combinations, and results must be independently verified before engineering use.
+This formulation adapts to more than two walls per direction when the resisting-element arrangement produces a stable system. Because the product is concerned with force distribution, relative stiffness values are sufficient; physical displacement and rotation are not reported unless absolute stiffness units are introduced in a future scope.
 
 ## Run locally
 
@@ -79,19 +95,11 @@ npm run lint
 npm run build
 ```
 
-## Roadmap
-
-- Engineering-check mode with explicit assumptions, warnings, equilibrium checks, and calculation reports.
-- Versioned project files so models can be saved, shared, and reproduced.
-- More floor shapes, openings, collectors, and flexible/semi-rigid comparison tools.
-- Optional PDF sketch import: extract candidate outlines and wall locations into a draft geometry layer, require user review, and only then convert it to the validated analysis model.
-- Benchmarks against hand calculations and established structural-analysis software.
-
-PDF import is intentionally planned as an input assistant, not an automatic engineering decision-maker. The numerical model and all extracted geometry should remain visible and editable.
+Changes to the calculation engine should include a hand-checkable example or regression test demonstrating the expected distribution and equilibrium.
 
 ## Contributing
 
-Issues and pull requests are welcome. For changes to the calculation engine, please include a hand-checkable example or regression test that demonstrates equilibrium and expected force distribution.
+Issues and pull requests are welcome. Start with the unchecked items in [PROJECT_MANIFEST.md](PROJECT_MANIFEST.md), and keep additions inside the stated rigid-diaphragm scope.
 
 ## License
 
