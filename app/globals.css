@@ -173,6 +173,18 @@ body {
     @apply mb-2 block text-xs font-semibold uppercase tracking-[0.05em] text-foreground;
   }
 
+  .workspace-grid {
+    @apply grid min-h-[calc(100vh-7.5rem)] grid-cols-1 lg:grid-cols-[300px_minmax(460px,1fr)_320px];
+  }
+
+  .workspace-controls {
+    @apply border-b bg-card p-4 lg:border-r lg:border-b-0 lg:p-5;
+  }
+
+  .workspace-summary {
+    @apply border-t bg-card p-5 lg:border-t-0 lg:border-l;
+  }
+
   .plan-grid {
     background-image:
       linear-gradient(to right, color-mix(in oklch, var(--grid-line) 34%, transparent) 1px, transparent 1px),
