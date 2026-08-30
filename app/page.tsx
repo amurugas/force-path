@@ -31,6 +31,10 @@ function pointToSvg(point: Point) {
   return `${point.x} ${point.y}`;
 }
 
+function sliderNumber(value: number | readonly number[]) {
+  return typeof value === 'number' ? value : value[0];
+}
+
 export default function Home() {
   const [direction, setDirection] = useState<Direction>('X');
   const [accidentalSign, setAccidentalSign] = useState<-1 | 0 | 1>(1);
@@ -46,7 +50,7 @@ export default function Home() {
       massCenter,
       elements: asymmetricPreset.elements.map((element) => ({
         ...element,
-        stiffness: stiffness[element.id],
+        stiffness: stiffness[element.id] ?? element.stiffness,
       })),
     }),
     [massCenter, stiffness],
@@ -168,7 +172,10 @@ export default function Home() {
                 max={direction === 'X' ? model.height - 10 : model.width - 10}
                 step={1}
                 value={[direction === 'X' ? massCenter.y : massCenter.x]}
-                onValueChange={(value) => updateMassCoordinate(value[0])}
+                onValueChange={(value) => {
+                  const nextValue = sliderNumber(value);
+                  if (Number.isFinite(nextValue)) updateMassCoordinate(nextValue);
+                }}
                 aria-label="Mass center coordinate"
               />
               <div className="mt-2 flex justify-between font-mono text-[10px] text-muted-foreground">
@@ -210,9 +217,12 @@ export default function Home() {
                 max={5}
                 step={0.1}
                 value={[selectedElement.stiffness]}
-                onValueChange={(value) =>
-                  setStiffness((current) => ({ ...current, [selectedId]: value[0] }))
-                }
+                onValueChange={(value) => {
+                  const nextValue = sliderNumber(value);
+                  if (Number.isFinite(nextValue)) {
+                    setStiffness((current) => ({ ...current, [selectedId]: nextValue }));
+                  }
+                }}
                 aria-label={`${selectedElement.name} relative stiffness`}
               />
               <p className="mt-3 flex items-start gap-2 text-xs leading-4 text-muted-foreground">
