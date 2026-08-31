@@ -41,71 +41,71 @@ Force Path is a rigid-diaphragm force-distribution calculator. It begins after t
 
 ## Priority 0 — correct the engineering boundary
 
-- [ ] Replace floor seismic weight and the hard-coded `0.20W` coefficient with a direct applied-force input
-- [ ] Keep COM independent from applied force; do not infer force from a scalar floor mass
-- [ ] Rename interface references from “center of stiffness”/“COS” to “center of rigidity”/“CR”
-- [ ] Label wall stiffness as unitless relative stiffness
-- [ ] Remove rigid-body displacement and rotation from the interface while stiffness remains relative
-- [ ] Add a persistent analysis-basis summary: user-confirmed rigid, user-supplied demand, inertial load only, no transfer forces
-- [ ] Update in-app descriptions and limitations to match the product contract
+- [x] Replace floor seismic weight and the hard-coded `0.20W` coefficient with a direct applied-force input
+- [x] Keep COM independent from applied force; do not infer force from a scalar floor mass
+- [x] Rename interface references from “center of stiffness”/“COS” to “center of rigidity”/“CR”
+- [x] Label wall stiffness as unitless relative stiffness
+- [x] Remove rigid-body displacement and rotation from the interface while stiffness remains relative
+- [x] Add a persistent analysis-basis summary: user-confirmed rigid, user-supplied demand, inertial load only, no transfer forces
+- [x] Update in-app descriptions and limitations to match the product contract
 
 ## Priority 0 — editable wall model
 
-- [ ] Replace the fixed four-wall state with an editable wall collection
-- [ ] Add a wall with a stable unique ID and sensible defaults
-- [ ] Duplicate a selected wall
-- [ ] Delete a wall with confirmation when its removal makes the model unstable
-- [ ] Edit wall name and X/Y resisting direction
-- [ ] Enter the perpendicular wall coordinate numerically as well as with a slider
-- [ ] Enter relative stiffness numerically as well as with a slider
-- [ ] Keep the wall schedule and plan selection synchronized
-- [ ] Warn when a wall lies outside the diaphragm
-- [ ] Warn on zero, negative, missing, or non-finite stiffness
-- [ ] Show a clear unstable-system state instead of calculation results
+- [x] Replace the fixed four-wall state with an editable wall collection
+- [x] Add a wall with a stable unique ID and sensible defaults
+- [x] Duplicate a selected wall
+- [x] Delete a wall with confirmation when its removal makes the model unstable
+- [x] Edit wall name and X/Y resisting direction
+- [x] Enter the perpendicular wall coordinate numerically as well as with a slider
+- [x] Enter relative stiffness numerically as well as with a slider
+- [x] Keep the wall schedule and plan selection synchronized
+- [x] Warn when a wall lies outside the diaphragm
+- [x] Warn on zero, negative, missing, or non-finite stiffness
+- [x] Show a clear unstable-system state instead of calculation results
 
 ## Priority 0 — explicit load cases
 
-- [ ] Enter applied force directly in kip
-- [ ] Enter COM X and Y directly in plan units
-- [ ] Allow accidental eccentricity as none, entered distance, or percentage of the perpendicular plan dimension
-- [ ] Make the accidental-eccentricity magnitude user-controlled rather than a hidden code assumption
-- [ ] Analyze the positive case, negative case, or both-case envelope
-- [ ] Document the coordinate and force sign conventions beside the inputs
+- [x] Enter applied force directly in kip
+- [x] Enter COM X and Y directly in plan units
+- [x] Allow accidental eccentricity as none, entered distance, or percentage of the perpendicular plan dimension
+- [x] Make the accidental-eccentricity magnitude user-controlled rather than a hidden code assumption
+- [x] Analyze the positive case, negative case, or both-case envelope
+- [x] Document the coordinate and force sign conventions beside the inputs
 
 ## Priority 0 — engineering-readable results
 
-- [ ] Show a complete results table for every wall, not only the selected wall
-- [ ] Include wall direction, relative stiffness, direct force, inherent torsion, accidental torsion, and total force
-- [ ] Include positive and negative accidental-eccentricity results and the absolute governing envelope
-- [ ] Show applied and recovered `Fx`, `Fy`, and `Mz`
-- [ ] Define a numerical equilibrium tolerance and show PASS/FAIL for every component
-- [ ] Keep the selected-wall visual explanation as a secondary inspection tool
-- [ ] Add clear force and moment sign-convention help
+- [x] Show a complete results table for every wall, not only the selected wall
+- [x] Include wall direction, relative stiffness, direct force, inherent torsion, accidental torsion, and total force
+- [x] Include positive and negative accidental-eccentricity results and the absolute governing envelope
+- [x] Show applied and recovered `Fx`, `Fy`, and `Mz`
+- [x] Define a numerical equilibrium tolerance and show PASS/FAIL for every component
+- [x] Keep the selected-wall visual explanation as a secondary inspection tool
+- [x] Add clear force and moment sign-convention help
 
 ## Priority 0 — validation
 
-- [ ] Symmetric layout with zero inherent torsion
-- [ ] Hand-checkable two-wall direct distribution
-- [ ] Unequal wall-stiffness distribution
-- [ ] Three or more walls in each direction
-- [ ] Eccentric COM with hand-checkable torsion
-- [ ] X- and Y-direction cases
-- [ ] Positive and negative accidental-eccentricity cases
-- [ ] Uniform stiffness scaling leaves force distribution unchanged
-- [ ] Applied force and moment equal recovered force and moment
-- [ ] Reject missing, invalid, and singular resisting-element arrangements
-- [ ] Document sign conventions and expected numeric tolerances in the tests
+- [x] Symmetric layout with zero inherent torsion
+- [x] Hand-checkable two-wall direct distribution
+- [x] Unequal wall-stiffness distribution
+- [x] Three or more walls in each direction
+- [x] Eccentric COM with hand-checkable torsion
+- [x] X- and Y-direction cases
+- [x] Positive and negative accidental-eccentricity cases
+- [x] Uniform stiffness scaling leaves force distribution unchanged
+- [x] Applied force and moment equal recovered force and moment
+- [x] Reject missing, invalid, and singular resisting-element arrangements
+- [x] Document sign conventions and expected numeric tolerances in the tests
 
 ## Priority 1 — hackathon release
 
-- [ ] Save the complete model to a versioned JSON file
-- [ ] Load and validate a saved JSON model
-- [ ] Export the wall-force schedule to CSV
-- [ ] Add symmetric, eccentric, and multi-wall example models
-- [ ] Add a compact printable calculation summary
-- [ ] Finish keyboard, touch, narrow-screen, empty-state, and error-state behavior
+- [x] Save the complete model to a versioned JSON file
+- [x] Load and validate a saved JSON model
+- [x] Export the wall-force schedule to CSV
+- [x] Add symmetric, eccentric, and multi-wall example models
+- [x] Add a compact printable calculation summary
+- [x] Finish keyboard, touch, narrow-screen, empty-state, and error-state behavior
 - [ ] Update the social preview and screenshots after the engineering workflow is stable
-- [ ] Deploy the validated release and tag it on GitHub
+- [x] Deploy the validated release and tag it on GitHub
 
 ## Priority 2 — future extensions
 

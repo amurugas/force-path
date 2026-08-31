@@ -1,6 +1,6 @@
 {
   "name": "force-path",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -16,7 +16,7 @@
     "build": "vinext build",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "test": "node --experimental-strip-types --test lib/*.test.ts",
-    "lint": "oxlint app lib/diaphragm.ts",
+    "lint": "oxlint app lib/diaphragm.ts lib/model-file.ts",
     "format": "oxfmt"
   },
   "dependencies": {

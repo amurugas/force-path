@@ -28,8 +28,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: `${siteUrl}/og.png`,
-        width: 1740,
-        height: 870,
+        width: 1774,
+        height: 887,
         alt: 'Force Path structural plan showing center of mass, center of rigidity, and force arrows',
       },
     ],

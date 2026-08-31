@@ -4,7 +4,7 @@ A transparent calculation aid for distributing user-supplied inertial forces thr
 
 [Try the current prototype](https://force-path-diaphragm.lifeisvr.chatgpt.site/) · [View the project manifest](PROJECT_MANIFEST.md)
 
-![Force Path interface](public/og.png)
+![Force Path social preview](public/og.png)
 
 Force Path is being built for structural engineers who have already established that the rigid-diaphragm assumption is appropriate. The tool focuses on one task: distributing a supplied diaphragm force to vertical resisting elements using their locations and relative stiffnesses.
 
@@ -42,11 +42,11 @@ Force Path does not:
 
 The engineer remains responsible for applicable loads, rigidity classification, stiffness assumptions, sign conventions, load combinations, and design of the complete load path.
 
-## Prototype status
+## Release status
 
-The current interface is a working prototype with three steps: Geometry, Loads & COM, and Diaphragm calculation. It provides an interactive rectangular plan; an editable collection of X- and Y-resisting walls; direct force and COM inputs; user-controlled accidental eccentricity by distance or percentage; a complete two-case force envelope; and component-by-component force and moment equilibrium checks.
+Force Path 1.0 provides a three-step Geometry, Loads & COM, and Diaphragm calculation workflow. It includes an interactive rectangular plan; an editable collection of X- and Y-resisting walls; direct force and COM inputs; user-controlled accidental eccentricity by distance or percentage; a complete two-case force envelope; and component-by-component force and moment equilibrium checks.
 
-The calculation engine and interface accept an arbitrary stable collection of resisting elements. Invalid stiffness inputs, out-of-bounds walls, and singular layouts are called out before results are shown.
+Complete models can be saved to and validated from versioned JSON files. The results schedule exports to CSV, the calculation summary is print-ready, and symmetric, eccentric, and six-wall benchmark models are available from the Examples menu. Invalid stiffness inputs, out-of-bounds walls, malformed files, and singular layouts are called out before results are shown.
 
 See [PROJECT_MANIFEST.md](PROJECT_MANIFEST.md) for the prioritized implementation checklist and hackathon release boundary.
 

@@ -1,15 +1,20 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
   CircleDot,
   Copy,
+  Download,
+  FileDown,
+  FolderOpen,
   Info,
   MoveRight,
   Plus,
+  Printer,
   RotateCcw,
   Sigma,
   Trash2,
@@ -30,6 +35,14 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import {
@@ -54,11 +67,18 @@ import {
   type ResistingElement,
   type ValidationIssue,
 } from '@/lib/diaphragm';
+import {
+  buildWallForceCsv,
+  exampleModels,
+  parseModelFile,
+  serializeModelFile,
+  type AccidentalMode,
+  type CaseMode,
+  type ForcePathState,
+} from '@/lib/model-file';
 
 type WorkflowTab = 'geometry' | 'loads' | 'results';
 type PlanMode = 'geometry' | 'loads' | 'results';
-type AccidentalMode = 'none' | 'distance' | 'percent';
-type CaseMode = 'negative' | 'positive' | 'envelope';
 type EditableElement = Omit<ResistingElement, 'stiffness'> & {
   stiffnessInput: string;
 };
@@ -71,7 +91,13 @@ type AnalysisBundle = {
 const DEFAULT_APPLIED_FORCE = 100;
 
 function clonePresetElements(): EditableElement[] {
-  return asymmetricPreset.elements.map((element) => ({
+  return modelElementsToEditable(asymmetricPreset.elements);
+}
+
+function modelElementsToEditable(
+  elements: ResistingElement[],
+): EditableElement[] {
+  return elements.map((element) => ({
     ...element,
     point: { ...element.point },
     axis: { ...element.axis },
@@ -81,6 +107,19 @@ function clonePresetElements(): EditableElement[] {
     },
     stiffnessInput: String(element.stiffness),
   }));
+}
+
+function downloadTextFile(contents: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function dateStamp() {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function signed(value: number, digits = 1) {
@@ -170,6 +209,7 @@ function getWallWarnings(
 }
 
 export default function Home() {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<WorkflowTab>('geometry');
   const [direction, setDirection] = useState<Direction>('X');
   const [dimensions, setDimensions] = useState({
@@ -189,6 +229,11 @@ export default function Home() {
   const [accidentalDistance, setAccidentalDistance] = useState(4);
   const [caseMode, setCaseMode] = useState<CaseMode>('envelope');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [modelLabel, setModelLabel] = useState('Custom model');
 
   const model = useMemo<DiaphragmModel>(
     () => ({
@@ -419,6 +464,94 @@ export default function Home() {
     else deleteWall(selectedEditable.id);
   };
 
+  const applyState = (state: ForcePathState, label: string) => {
+    setDimensions({ width: state.model.width, height: state.model.height });
+    setMassCenter({ ...state.model.massCenter });
+    setElements(modelElementsToEditable(state.model.elements));
+    setSelectedId(state.model.elements[0]?.id ?? '');
+    setAppliedForce(state.appliedForce);
+    setDirection(state.direction);
+    setAccidentalMode(state.accidentalMode);
+    setAccidentalDistance(state.accidentalDistance);
+    setAccidentalPercent(state.accidentalPercent);
+    setCaseMode(state.caseMode);
+    setModelLabel(label);
+  };
+
+  const saveModel = () => {
+    if (
+      validationIssues.length > 0 ||
+      !Number.isFinite(appliedForce) ||
+      appliedForce <= 0
+    ) {
+      setNotice({
+        kind: 'error',
+        message: 'Correct the model before saving it.',
+      });
+      return;
+    }
+    const state: ForcePathState = {
+      model,
+      appliedForce,
+      direction,
+      accidentalMode,
+      accidentalDistance,
+      accidentalPercent,
+      caseMode,
+    };
+    downloadTextFile(
+      serializeModelFile(state),
+      `force-path-model-${dateStamp()}.json`,
+      'application/json',
+    );
+    setNotice({ kind: 'success', message: 'Version 1 model JSON saved.' });
+  };
+
+  const loadModel = async (file: File) => {
+    try {
+      const loaded = parseModelFile(await file.text());
+      applyState(loaded, file.name.replace(/\.json$/i, ''));
+      setNotice({
+        kind: 'success',
+        message: `Loaded and validated ${file.name}.`,
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'The model file could not be loaded.',
+      });
+    }
+  };
+
+  const exportCsv = () => {
+    if (!analysisBundle) {
+      setNotice({
+        kind: 'error',
+        message: 'Run a valid analysis before exporting CSV.',
+      });
+      return;
+    }
+    downloadTextFile(
+      buildWallForceCsv(analysisBundle.negative, analysisBundle.positive),
+      `force-path-wall-forces-${dateStamp()}.csv`,
+      'text/csv;charset=utf-8',
+    );
+    setNotice({
+      kind: 'success',
+      message: 'Wall-force schedule exported to CSV.',
+    });
+  };
+
+  const loadExample = (id: (typeof exampleModels)[number]['id']) => {
+    const example = exampleModels.find((candidate) => candidate.id === id);
+    if (!example) return;
+    applyState(example.state, example.name);
+    setNotice({ kind: 'success', message: `${example.name} example loaded.` });
+  };
+
   const reset = () => {
     setActiveTab('geometry');
     setDirection('X');
@@ -434,6 +567,8 @@ export default function Home() {
     setAccidentalPercent(5);
     setAccidentalDistance(4);
     setCaseMode('envelope');
+    setModelLabel('Custom model');
+    setNotice(null);
   };
 
   const selectedWarnings = selectedEditable
@@ -442,7 +577,7 @@ export default function Home() {
 
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <header className="flex h-16 items-center justify-between border-b bg-card px-4 sm:px-6">
+      <header className="screen-only flex h-16 items-center justify-between border-b bg-card px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid size-9 shrink-0 place-items-center bg-primary text-primary-foreground">
             <Sigma className="size-5" aria-hidden="true" />
@@ -469,10 +604,104 @@ export default function Home() {
         </div>
       </header>
 
+      <div
+        className="release-toolbar screen-only"
+        aria-label="Model and export actions"
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void loadModel(file);
+            event.target.value = '';
+          }}
+        />
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button variant="outline" size="sm">
+                Examples <ChevronDown data-icon="inline-end" />
+              </Button>
+            }
+          />
+          <DropdownMenuContent className="w-72">
+            <DropdownMenuLabel>Benchmark models</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {exampleModels.map((example) => (
+              <DropdownMenuItem
+                key={example.id}
+                onClick={() => loadExample(example.id)}
+                className="items-start py-2"
+              >
+                <span>
+                  <span className="block font-medium">{example.name}</span>
+                  <span className="block text-xs leading-4 text-muted-foreground">
+                    {example.description}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button variant="outline" size="sm" onClick={saveModel}>
+          <Download /> <span>Save JSON</span>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <FolderOpen /> <span>Load JSON</span>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={exportCsv}
+          disabled={!analysisBundle}
+        >
+          <FileDown /> <span>Export CSV</span>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => window.print()}
+          disabled={!analysisBundle}
+        >
+          <Printer /> <span>Print summary</span>
+        </Button>
+        <span className="ml-auto hidden truncate text-xs text-muted-foreground md:block">
+          {modelLabel}
+        </span>
+      </div>
+
+      {notice && (
+        <div className="screen-only border-b bg-card px-3 py-2 sm:px-6">
+          <Alert variant={notice.kind === 'error' ? 'destructive' : 'default'}>
+            {notice.kind === 'error' ? <AlertTriangle /> : <Check />}
+            <AlertTitle>
+              {notice.kind === 'error' ? 'Action failed' : 'Ready'}
+            </AlertTitle>
+            <AlertDescription>{notice.message}</AlertDescription>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="absolute top-1.5 right-1.5"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss message"
+            >
+              <X />
+            </Button>
+          </Alert>
+        </div>
+      )}
+
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as WorkflowTab)}
-        className="gap-0"
+        className="screen-only gap-0"
       >
         <TabsList
           variant="line"
@@ -970,6 +1199,19 @@ export default function Home() {
         </TabsContent>
       </Tabs>
 
+      {analysisBundle && currentAnalysis && (
+        <PrintSummary
+          label={modelLabel}
+          model={model}
+          direction={direction}
+          appliedForce={appliedForce}
+          accidentalMode={accidentalMode}
+          accidentalMagnitude={accidentalMagnitude}
+          negative={analysisBundle.negative}
+          positive={analysisBundle.positive}
+        />
+      )}
+
       <AlertDialog
         open={pendingDeleteId !== null}
         onOpenChange={(open) => !open && setPendingDeleteId(null)}
@@ -1020,6 +1262,176 @@ function AnalysisBasis() {
         <X /> No transfer forces
       </span>
     </div>
+  );
+}
+
+function PrintSummary({
+  label,
+  model,
+  direction,
+  appliedForce,
+  accidentalMode,
+  accidentalMagnitude,
+  negative,
+  positive,
+}: {
+  label: string;
+  model: DiaphragmModel;
+  direction: Direction;
+  appliedForce: number;
+  accidentalMode: AccidentalMode;
+  accidentalMagnitude: number;
+  negative: AnalysisResult;
+  positive: AnalysisResult;
+}) {
+  return (
+    <article className="print-summary">
+      <header className="print-heading">
+        <div>
+          <p className="print-kicker">Force Path</p>
+          <h1>Rigid-diaphragm force distribution</h1>
+          <p>{label}</p>
+        </div>
+        <div className="print-status">ENGINEERING CALCULATION SUMMARY</div>
+      </header>
+
+      <section className="print-basis">
+        <strong>Analysis basis:</strong> rigid diaphragm confirmed by user ·
+        user-supplied inertial demand · linear relative stiffness · no transfer
+        forces
+      </section>
+
+      <section className="print-inputs">
+        <div>
+          <span>Plan</span>
+          <strong>
+            {model.width.toFixed(1)} × {model.height.toFixed(1)} ft
+          </strong>
+        </div>
+        <div>
+          <span>COM</span>
+          <strong>
+            ({model.massCenter.x.toFixed(2)}, {model.massCenter.y.toFixed(2)})
+            ft
+          </strong>
+        </div>
+        <div>
+          <span>Applied force</span>
+          <strong>
+            {appliedForce.toFixed(2)} kip in +{direction}
+          </strong>
+        </div>
+        <div>
+          <span>Center of rigidity</span>
+          <strong>
+            ({positive.centerOfRigidity.x.toFixed(2)},{' '}
+            {positive.centerOfRigidity.y.toFixed(2)}) ft
+          </strong>
+        </div>
+        <div>
+          <span>Inherent eccentricity</span>
+          <strong>{signed(positive.inherentEccentricity, 2)} ft</strong>
+        </div>
+        <div>
+          <span>Accidental eccentricity</span>
+          <strong>
+            {accidentalMode === 'none'
+              ? 'None'
+              : `±${accidentalMagnitude.toFixed(2)} ft (${accidentalMode})`}
+          </strong>
+        </div>
+      </section>
+
+      <h2>Wall-force schedule</h2>
+      <table className="print-table">
+        <thead>
+          <tr>
+            <th>Wall</th>
+            <th>Dir.</th>
+            <th>k rel.</th>
+            <th>Direct</th>
+            <th>Inherent</th>
+            <th>Acc. −</th>
+            <th>Total −</th>
+            <th>Acc. +</th>
+            <th>Total +</th>
+            <th>|Gov.|</th>
+          </tr>
+        </thead>
+        <tbody>
+          {negative.elements.map((negativeElement) => {
+            const positiveElement = positive.elements.find(
+              (candidate) => candidate.id === negativeElement.id,
+            )!;
+            return (
+              <tr key={negativeElement.id}>
+                <td>{negativeElement.name}</td>
+                <td>{negativeElement.direction}</td>
+                <td>{negativeElement.relativeStiffness.toFixed(2)}</td>
+                <td>{signed(negativeElement.direct, 2)}</td>
+                <td>{signed(negativeElement.inherentTorsion, 2)}</td>
+                <td>{signed(negativeElement.accidentalTorsion, 2)}</td>
+                <td>{signed(negativeElement.total, 2)}</td>
+                <td>{signed(positiveElement.accidentalTorsion, 2)}</td>
+                <td>{signed(positiveElement.total, 2)}</td>
+                <td>
+                  {Math.max(
+                    Math.abs(negativeElement.total),
+                    Math.abs(positiveElement.total),
+                  ).toFixed(2)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="print-units">
+        Wall forces are kip. Positive element force acts in the listed global
+        direction.
+      </p>
+
+      <h2>Equilibrium</h2>
+      <div className="print-equilibrium">
+        {[
+          { label: 'Negative case', result: negative },
+          { label: 'Positive case', result: positive },
+        ].map(({ label: caseLabel, result }) => (
+          <table className="print-table" key={caseLabel}>
+            <caption>
+              {caseLabel} — {result.equilibrium.passes ? 'PASS' : 'FAIL'}
+            </caption>
+            <thead>
+              <tr>
+                <th>Action</th>
+                <th>Applied</th>
+                <th>Recovered</th>
+                <th>Residual</th>
+                <th>Check</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(['fx', 'fy', 'mz'] as const).map((key) => {
+                const component = result.equilibrium[key];
+                return (
+                  <tr key={key}>
+                    <td>{key.toUpperCase()}</td>
+                    <td>{component.applied.toFixed(3)}</td>
+                    <td>{component.recovered.toFixed(3)}</td>
+                    <td>{component.residual.toExponential(2)}</td>
+                    <td>{component.passes ? 'PASS' : 'FAIL'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ))}
+      </div>
+      <footer className="print-footer">
+        +X right, +Y up in plan, +Mz counterclockwise. This summary distributes
+        user-supplied inertial demand only and does not determine demand, verify
+        diaphragm rigidity, or calculate transfer forces.
+      </footer>
+    </article>
   );
 }
 
@@ -1644,7 +2056,11 @@ function PlanCanvas({
                 ? element.stiffness
                 : 0.25;
             return (
-              <g key={element.id}>
+              <g
+                key={element.id}
+                className="plan-wall-focus cursor-pointer"
+                onClick={() => onSelect(element.id)}
+              >
                 <line
                   x1={element.segment.start.x}
                   y1={element.segment.start.y}
@@ -1652,8 +2068,7 @@ function PlanCanvas({
                   y2={element.segment.end.y}
                   stroke="transparent"
                   strokeWidth={9 * drawingUnit}
-                  className="cursor-pointer"
-                  onClick={() => onSelect(element.id)}
+                  className="pointer-events-none"
                 />
                 <line
                   x1={element.segment.start.x}
