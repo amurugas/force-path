@@ -104,7 +104,7 @@ Force Path is a rigid-diaphragm force-distribution calculator. It begins after t
 - [x] Add symmetric, eccentric, and multi-wall example models
 - [x] Add a compact printable calculation summary
 - [x] Finish keyboard, touch, narrow-screen, empty-state, and error-state behavior
-- [ ] Update the social preview and screenshots after the engineering workflow is stable
+- [x] Update the social preview and screenshots after the engineering workflow is stable
 - [x] Deploy the validated release and tag it on GitHub
 
 ## Priority 2 — future extensions
