@@ -44,9 +44,9 @@ The engineer remains responsible for applicable loads, rigidity classification, 
 
 ## Prototype status
 
-The current interface is a working prototype with three steps: Geometry, Loads & COM, and Diaphragm calculation. It provides an interactive rectangular plan, four editable example walls, a direct COM input, direct/torsional wall-force decomposition, accidental-eccentricity cases, and an equilibrium residual.
+The current interface is a working prototype with three steps: Geometry, Loads & COM, and Diaphragm calculation. It provides an interactive rectangular plan; an editable collection of X- and Y-resisting walls; direct force and COM inputs; user-controlled accidental eccentricity by distance or percentage; a complete two-case force envelope; and component-by-component force and moment equilibrium checks.
 
-The calculation engine already accepts an arbitrary collection of resisting elements. The interface does not yet allow walls to be added or removed. The prototype also still derives force from a demonstration floor-weight coefficient; replacing that with a direct engineer-entered force is the first planned correction.
+The calculation engine and interface accept an arbitrary stable collection of resisting elements. Invalid stiffness inputs, out-of-bounds walls, and singular layouts are called out before results are shown.
 
 See [PROJECT_MANIFEST.md](PROJECT_MANIFEST.md) for the prioritized implementation checklist and hackathon release boundary.
 

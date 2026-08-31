@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: 'Force Path — Diaphragm Mechanics Made Visible',
   description:
-    'An interactive educational sandbox for rigid-diaphragm force distribution, stiffness, and torsion.',
+    'A transparent calculator for distributing user-supplied inertial force through a user-confirmed rigid diaphragm.',
   openGraph: {
     title: 'Force Path',
     description: 'Rigid-diaphragm mechanics, made visible.',
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
         url: `${siteUrl}/og.png`,
         width: 1740,
         height: 870,
-        alt: 'Force Path structural plan showing center of mass, center of stiffness, and force arrows',
+        alt: 'Force Path structural plan showing center of mass, center of rigidity, and force arrows',
       },
     ],
   },

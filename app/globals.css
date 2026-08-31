@@ -174,7 +174,31 @@ body {
   }
 
   .workspace-grid {
-    @apply grid min-h-[calc(100vh-7.5rem)] grid-cols-1 lg:grid-cols-[300px_minmax(460px,1fr)_320px];
+    @apply grid min-h-[calc(100vh-10rem)] grid-cols-1 lg:grid-cols-[320px_minmax(460px,1fr)_320px];
+  }
+
+  .results-grid {
+    @apply grid min-h-[calc(100vh-10rem)] grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)];
+  }
+
+  .results-workspace {
+    @apply min-w-0 bg-[var(--canvas)];
+  }
+
+  .results-detail-grid {
+    @apply grid min-w-0 grid-cols-1 xl:grid-cols-[minmax(520px,1fr)_340px];
+  }
+
+  .analysis-basis {
+    @apply flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/60 px-4 py-1.5 text-[10px] text-muted-foreground sm:px-6;
+  }
+
+  .analysis-basis span {
+    @apply inline-flex items-center gap-1;
+  }
+
+  .analysis-basis svg {
+    @apply size-3 text-primary;
   }
 
   .workspace-controls {
@@ -187,8 +211,16 @@ body {
 
   .plan-grid {
     background-image:
-      linear-gradient(to right, color-mix(in oklch, var(--grid-line) 34%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in oklch, var(--grid-line) 34%, transparent) 1px, transparent 1px);
+      linear-gradient(
+        to right,
+        color-mix(in oklch, var(--grid-line) 34%, transparent) 1px,
+        transparent 1px
+      ),
+      linear-gradient(
+        to bottom,
+        color-mix(in oklch, var(--grid-line) 34%, transparent) 1px,
+        transparent 1px
+      );
     background-size: 20px 20px;
   }
 

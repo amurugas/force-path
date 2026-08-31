@@ -2,51 +2,90 @@
 
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   CircleDot,
+  Copy,
   Info,
   MoveRight,
+  Plus,
   RotateCcw,
   Sigma,
+  Trash2,
+  X,
 } from 'lucide-react';
 
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   analyzeDiaphragm,
   asymmetricPreset,
+  EQUILIBRIUM_ABSOLUTE_TOLERANCE,
+  EQUILIBRIUM_RELATIVE_TOLERANCE,
+  validateDiaphragmModel,
   type AnalysisResult,
   type DiaphragmModel,
   type Direction,
   type Point,
   type ResistingElement,
+  type ValidationIssue,
 } from '@/lib/diaphragm';
-
-const LOAD_COEFFICIENT = 0.2;
-const DEFAULT_FLOOR_WEIGHT = 500;
-const DEFAULT_WALL_POSITIONS = Object.fromEntries(
-  asymmetricPreset.elements.map((element) => [
-    element.id,
-    Math.abs(element.axis.x) > 0.5
-      ? element.point.y / asymmetricPreset.height
-      : element.point.x / asymmetricPreset.width,
-  ]),
-) as Record<string, number>;
 
 type WorkflowTab = 'geometry' | 'loads' | 'results';
 type PlanMode = 'geometry' | 'loads' | 'results';
+type AccidentalMode = 'none' | 'distance' | 'percent';
+type CaseMode = 'negative' | 'positive' | 'envelope';
+type EditableElement = Omit<ResistingElement, 'stiffness'> & {
+  stiffnessInput: string;
+};
+type AnalysisBundle = {
+  zero: AnalysisResult;
+  negative: AnalysisResult;
+  positive: AnalysisResult;
+};
+
+const DEFAULT_APPLIED_FORCE = 100;
+
+function clonePresetElements(): EditableElement[] {
+  return asymmetricPreset.elements.map((element) => ({
+    ...element,
+    point: { ...element.point },
+    axis: { ...element.axis },
+    segment: {
+      start: { ...element.segment.start },
+      end: { ...element.segment.end },
+    },
+    stiffnessInput: String(element.stiffness),
+  }));
+}
 
 function signed(value: number, digits = 1) {
   if (Math.abs(value) < 10 ** -(digits + 1)) return (0).toFixed(digits);
   return `${value > 0 ? '+' : '−'}${Math.abs(value).toFixed(digits)}`;
-}
-
-function pointToSvg(point: Point) {
-  return `${point.x} ${point.y}`;
 }
 
 function sliderNumber(value: number | readonly number[]) {
@@ -57,128 +96,349 @@ function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
+function isXResisting(element: Pick<ResistingElement, 'axis'>) {
+  return Math.abs(element.axis.x) >= Math.abs(element.axis.y);
+}
+
+function wallCoordinate(element: Pick<ResistingElement, 'axis' | 'point'>) {
+  return isXResisting(element) ? element.point.y : element.point.x;
+}
+
+function createSegment(
+  point: Point,
+  direction: Direction,
+  dimensions: { width: number; height: number },
+) {
+  const halfLength = Math.min(
+    12,
+    (direction === 'X' ? dimensions.width : dimensions.height) * 0.125,
+  );
+  return direction === 'X'
+    ? {
+        start: { x: point.x - halfLength, y: point.y },
+        end: { x: point.x + halfLength, y: point.y },
+      }
+    : {
+        start: { x: point.x, y: point.y - halfLength },
+        end: { x: point.x, y: point.y + halfLength },
+      };
+}
+
+function uniqueWallId() {
+  return (
+    globalThis.crypto?.randomUUID?.() ??
+    `wall-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+}
+
+function editableToElement(element: EditableElement): ResistingElement {
+  return {
+    ...element,
+    stiffness:
+      element.stiffnessInput.trim() === ''
+        ? Number.NaN
+        : Number(element.stiffnessInput),
+  };
+}
+
+function getWallWarnings(
+  element: EditableElement,
+  dimensions: { width: number; height: number },
+) {
+  const warnings: string[] = [];
+  const stiffness =
+    element.stiffnessInput.trim() === ''
+      ? Number.NaN
+      : Number(element.stiffnessInput);
+  if (element.stiffnessInput.trim() === '')
+    warnings.push('Relative stiffness is required.');
+  else if (!Number.isFinite(stiffness))
+    warnings.push('Relative stiffness must be a finite number.');
+  else if (stiffness === 0) warnings.push('Relative stiffness cannot be zero.');
+  else if (stiffness < 0)
+    warnings.push('Relative stiffness cannot be negative.');
+
+  const coordinate = wallCoordinate(element);
+  const limit = isXResisting(element) ? dimensions.height : dimensions.width;
+  if (coordinate < 0 || coordinate > limit) {
+    warnings.push(
+      `Wall lies outside the diaphragm (valid coordinate: 0–${limit.toFixed(1)} ft).`,
+    );
+  }
+  if (!element.name.trim()) warnings.push('Wall name is required.');
+  return warnings;
+}
+
 export default function Home() {
   const [activeTab, setActiveTab] = useState<WorkflowTab>('geometry');
   const [direction, setDirection] = useState<Direction>('X');
-  const [accidentalSign, setAccidentalSign] = useState<-1 | 0 | 1>(1);
   const [dimensions, setDimensions] = useState({
     width: asymmetricPreset.width,
     height: asymmetricPreset.height,
   });
-  const [floorWeight, setFloorWeight] = useState(DEFAULT_FLOOR_WEIGHT);
-  const [massCenter, setMassCenter] = useState(asymmetricPreset.massCenter);
-  const [wallPositions, setWallPositions] = useState(DEFAULT_WALL_POSITIONS);
-  const [stiffness, setStiffness] = useState<Record<string, number>>(
-    Object.fromEntries(asymmetricPreset.elements.map((element) => [element.id, element.stiffness])),
-  );
+  const [massCenter, setMassCenter] = useState({
+    ...asymmetricPreset.massCenter,
+  });
+  const [appliedForce, setAppliedForce] = useState(DEFAULT_APPLIED_FORCE);
+  const [elements, setElements] =
+    useState<EditableElement[]>(clonePresetElements);
   const [selectedId, setSelectedId] = useState('w2');
+  const [accidentalMode, setAccidentalMode] =
+    useState<AccidentalMode>('percent');
+  const [accidentalPercent, setAccidentalPercent] = useState(5);
+  const [accidentalDistance, setAccidentalDistance] = useState(4);
+  const [caseMode, setCaseMode] = useState<CaseMode>('envelope');
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
-  const model = useMemo<DiaphragmModel>(() => {
-    const scaleX = dimensions.width / asymmetricPreset.width;
-    const scaleY = dimensions.height / asymmetricPreset.height;
-
-    return {
-      ...asymmetricPreset,
+  const model = useMemo<DiaphragmModel>(
+    () => ({
       ...dimensions,
       massCenter,
-      elements: asymmetricPreset.elements.map((element) => {
-        const isHorizontal = Math.abs(element.axis.x) > 0.5;
-        const wallPosition = wallPositions[element.id] *
-          (isHorizontal ? dimensions.height : dimensions.width);
-        const point = {
-          x: element.point.x * scaleX,
-          y: element.point.y * scaleY,
-        };
-        const segment = {
-          start: {
-            x: element.segment.start.x * scaleX,
-            y: element.segment.start.y * scaleY,
-          },
-          end: {
-            x: element.segment.end.x * scaleX,
-            y: element.segment.end.y * scaleY,
-          },
-        };
-
-        if (isHorizontal) {
-          point.y = wallPosition;
-          segment.start.y = wallPosition;
-          segment.end.y = wallPosition;
-        } else {
-          point.x = wallPosition;
-          segment.start.x = wallPosition;
-          segment.end.x = wallPosition;
-        }
-
-        return {
-          ...element,
-          point,
-          segment,
-          stiffness: stiffness[element.id] ?? element.stiffness,
-        };
-      }),
-    };
-  }, [dimensions, massCenter, stiffness, wallPositions]);
-
-  const forceMagnitude = floorWeight * LOAD_COEFFICIENT;
-  const analysis = useMemo(
-    () => analyzeDiaphragm(model, direction, forceMagnitude, accidentalSign),
-    [model, direction, forceMagnitude, accidentalSign],
-  );
-  const envelopeAnalyses = useMemo(
-    () => ({
-      negative: analyzeDiaphragm(model, direction, forceMagnitude, -1),
-      positive: analyzeDiaphragm(model, direction, forceMagnitude, 1),
+      elements: elements.map(editableToElement),
     }),
-    [model, direction, forceMagnitude],
+    [dimensions, elements, massCenter],
   );
 
-  const selectedElement = model.elements.find((element) => element.id === selectedId)!;
-  const selectedResult = analysis.elements.find((element) => element.id === selectedId)!;
-  const negativeEnvelope = envelopeAnalyses.negative.elements.find((element) => element.id === selectedId)!;
-  const positiveEnvelope = envelopeAnalyses.positive.elements.find((element) => element.id === selectedId)!;
-  const governingEnvelope = Math.abs(negativeEnvelope.total) > Math.abs(positiveEnvelope.total)
-    ? { label: '−5%', value: negativeEnvelope.total }
-    : { label: '+5%', value: positiveEnvelope.total };
-  const componentScale = Math.max(
-    ...analysis.elements.flatMap((element) => [
-      Math.abs(element.direct),
-      Math.abs(element.inherentTorsion),
-      Math.abs(element.accidentalTorsion),
-      Math.abs(element.total),
-    ]),
-    1,
+  const validationIssues = useMemo(
+    () => validateDiaphragmModel(model),
+    [model],
   );
-  const selectedIsHorizontal = Math.abs(selectedElement.axis.x) > 0.5;
-  const selectedWallCoordinate = selectedIsHorizontal
-    ? selectedElement.point.y
-    : selectedElement.point.x;
-  const selectedWallLimit = selectedIsHorizontal ? model.height : model.width;
+  const accidentalMagnitude =
+    accidentalMode === 'none'
+      ? 0
+      : accidentalMode === 'distance'
+        ? accidentalDistance
+        : (accidentalPercent / 100) *
+          (direction === 'X' ? model.height : model.width);
+
+  const analysisBundle = useMemo<AnalysisBundle | null>(() => {
+    if (
+      validationIssues.length > 0 ||
+      !Number.isFinite(appliedForce) ||
+      appliedForce <= 0
+    )
+      return null;
+    try {
+      return {
+        zero: analyzeDiaphragm(model, direction, appliedForce, 0),
+        negative: analyzeDiaphragm(
+          model,
+          direction,
+          appliedForce,
+          -accidentalMagnitude,
+        ),
+        positive: analyzeDiaphragm(
+          model,
+          direction,
+          appliedForce,
+          accidentalMagnitude,
+        ),
+      };
+    } catch {
+      return null;
+    }
+  }, [
+    accidentalMagnitude,
+    appliedForce,
+    direction,
+    model,
+    validationIssues.length,
+  ]);
+
+  const currentAnalysis = analysisBundle
+    ? accidentalMode === 'none'
+      ? analysisBundle.zero
+      : caseMode === 'negative'
+        ? analysisBundle.negative
+        : caseMode === 'positive'
+          ? analysisBundle.positive
+          : Math.abs(
+                analysisBundle.negative.elements.find(
+                  (element) => element.id === selectedId,
+                )?.total ?? 0,
+              ) >=
+              Math.abs(
+                analysisBundle.positive.elements.find(
+                  (element) => element.id === selectedId,
+                )?.total ?? 0,
+              )
+            ? analysisBundle.negative
+            : analysisBundle.positive
+    : null;
+  const selectedEditable =
+    elements.find((element) => element.id === selectedId) ?? null;
+  const selectedElement =
+    model.elements.find((element) => element.id === selectedId) ?? null;
+
+  const updateElement = (
+    id: string,
+    update: (element: EditableElement) => EditableElement,
+  ) => {
+    setElements((current) =>
+      current.map((element) => (element.id === id ? update(element) : element)),
+    );
+  };
 
   const updateDimension = (key: 'width' | 'height', value: number) => {
-    const nextValue = clamp(value, 40, 300);
+    const nextValue = clamp(value, 10, 500);
     const previousValue = dimensions[key];
+    const scale = nextValue / previousValue;
     setDimensions((current) => ({ ...current, [key]: nextValue }));
-    setMassCenter((current) => {
-      const coordinate = key === 'width' ? current.x : current.y;
-      const scaled = clamp((coordinate / previousValue) * nextValue, 5, nextValue - 5);
-      return key === 'width' ? { ...current, x: scaled } : { ...current, y: scaled };
+    setMassCenter((current) =>
+      key === 'width'
+        ? { ...current, x: current.x * scale }
+        : { ...current, y: current.y * scale },
+    );
+    setElements((current) =>
+      current.map((element) => ({
+        ...element,
+        point:
+          key === 'width'
+            ? { ...element.point, x: element.point.x * scale }
+            : { ...element.point, y: element.point.y * scale },
+        segment: {
+          start:
+            key === 'width'
+              ? { ...element.segment.start, x: element.segment.start.x * scale }
+              : {
+                  ...element.segment.start,
+                  y: element.segment.start.y * scale,
+                },
+          end:
+            key === 'width'
+              ? { ...element.segment.end, x: element.segment.end.x * scale }
+              : { ...element.segment.end, y: element.segment.end.y * scale },
+        },
+      })),
+    );
+  };
+
+  const updateWallCoordinate = (value: number) => {
+    if (!selectedEditable) return;
+    updateElement(selectedEditable.id, (element) => {
+      const point = isXResisting(element)
+        ? { ...element.point, y: value }
+        : { ...element.point, x: value };
+      return {
+        ...element,
+        point,
+        segment: createSegment(
+          point,
+          isXResisting(element) ? 'X' : 'Y',
+          dimensions,
+        ),
+      };
     });
+  };
+
+  const updateWallDirection = (nextDirection: Direction) => {
+    if (!selectedEditable) return;
+    updateElement(selectedEditable.id, (element) => ({
+      ...element,
+      axis: nextDirection === 'X' ? { x: 1, y: 0 } : { x: 0, y: 1 },
+      segment: createSegment(element.point, nextDirection, dimensions),
+    }));
+  };
+
+  const addWall = () => {
+    const xCount = elements.filter(isXResisting).length;
+    const yCount = elements.length - xCount;
+    const nextDirection: Direction = xCount <= yCount ? 'X' : 'Y';
+    const sameDirectionCount = nextDirection === 'X' ? xCount : yCount;
+    const fraction = sameDirectionCount % 2 === 0 ? 0.25 : 0.75;
+    const point =
+      nextDirection === 'X'
+        ? { x: dimensions.width / 2, y: dimensions.height * fraction }
+        : { x: dimensions.width * fraction, y: dimensions.height / 2 };
+    const id = uniqueWallId();
+    const next: EditableElement = {
+      id,
+      name: `W${elements.length + 1}`,
+      point,
+      axis: nextDirection === 'X' ? { x: 1, y: 0 } : { x: 0, y: 1 },
+      segment: createSegment(point, nextDirection, dimensions),
+      stiffnessInput: '1',
+    };
+    setElements((current) => [...current, next]);
+    setSelectedId(id);
+  };
+
+  const duplicateWall = () => {
+    if (!selectedEditable) return;
+    const id = uniqueWallId();
+    const limit = isXResisting(selectedEditable)
+      ? dimensions.height
+      : dimensions.width;
+    const nextCoordinate = clamp(
+      wallCoordinate(selectedEditable) + Math.max(limit * 0.08, 2),
+      0,
+      limit,
+    );
+    const point = isXResisting(selectedEditable)
+      ? { ...selectedEditable.point, y: nextCoordinate }
+      : { ...selectedEditable.point, x: nextCoordinate };
+    const copy: EditableElement = {
+      ...selectedEditable,
+      id,
+      name: `${selectedEditable.name || 'Wall'} copy`,
+      point,
+      axis: { ...selectedEditable.axis },
+      segment: createSegment(
+        point,
+        isXResisting(selectedEditable) ? 'X' : 'Y',
+        dimensions,
+      ),
+    };
+    setElements((current) => [...current, copy]);
+    setSelectedId(id);
+  };
+
+  const deleteWall = (id: string) => {
+    setElements((current) => {
+      const remaining = current.filter((element) => element.id !== id);
+      if (selectedId === id) setSelectedId(remaining[0]?.id ?? '');
+      return remaining;
+    });
+    setPendingDeleteId(null);
+  };
+
+  const requestDeleteWall = () => {
+    if (!selectedEditable) return;
+    const remainingModel = {
+      ...model,
+      elements: model.elements.filter(
+        (element) => element.id !== selectedEditable.id,
+      ),
+    };
+    const currentlyStable = validationIssues.length === 0;
+    const removalIsUnstable = validateDiaphragmModel(remainingModel).some(
+      (issue) => issue.code === 'unstable',
+    );
+    if (currentlyStable && removalIsUnstable)
+      setPendingDeleteId(selectedEditable.id);
+    else deleteWall(selectedEditable.id);
   };
 
   const reset = () => {
     setActiveTab('geometry');
     setDirection('X');
-    setAccidentalSign(1);
-    setDimensions({ width: asymmetricPreset.width, height: asymmetricPreset.height });
-    setFloorWeight(DEFAULT_FLOOR_WEIGHT);
-    setMassCenter(asymmetricPreset.massCenter);
-    setWallPositions(DEFAULT_WALL_POSITIONS);
-    setStiffness(
-      Object.fromEntries(asymmetricPreset.elements.map((element) => [element.id, element.stiffness])),
-    );
+    setDimensions({
+      width: asymmetricPreset.width,
+      height: asymmetricPreset.height,
+    });
+    setMassCenter({ ...asymmetricPreset.massCenter });
+    setAppliedForce(DEFAULT_APPLIED_FORCE);
+    setElements(clonePresetElements());
     setSelectedId('w2');
+    setAccidentalMode('percent');
+    setAccidentalPercent(5);
+    setAccidentalDistance(4);
+    setCaseMode('envelope');
   };
+
+  const selectedWarnings = selectedEditable
+    ? getWallWarnings(selectedEditable, dimensions)
+    : [];
 
   return (
     <main className="min-h-screen bg-background text-foreground">
@@ -188,19 +448,23 @@ export default function Home() {
             <Sigma className="size-5" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold tracking-[-0.02em]">Force Path</h1>
+            <h1 className="truncate text-base font-semibold tracking-[-0.02em]">
+              Force Path
+            </h1>
             <p className="hidden text-xs text-muted-foreground sm:block">
-              Rigid-diaphragm mechanics, made visible
+              Rigid-diaphragm force distribution
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
+          <Badge
+            variant="outline"
+            className="hidden font-mono text-[10px] sm:inline-flex"
+          >
             IDEALIZED · LINEAR
           </Badge>
           <Button variant="outline" size="sm" onClick={reset}>
-            <RotateCcw data-icon="inline-start" />
-            Reset
+            <RotateCcw data-icon="inline-start" /> Reset
           </Button>
         </div>
       </header>
@@ -216,8 +480,14 @@ export default function Home() {
         >
           <WorkflowTrigger value="geometry" number="1" label="Geometry" />
           <WorkflowTrigger value="loads" number="2" label="Loads & COM" />
-          <WorkflowTrigger value="results" number="3" label="Diaphragm calculation" />
+          <WorkflowTrigger
+            value="results"
+            number="3"
+            label="Diaphragm calculation"
+          />
         </TabsList>
+
+        <AnalysisBasis />
 
         <TabsContent value="geometry" className="mt-0">
           <div className="workspace-grid">
@@ -225,12 +495,12 @@ export default function Home() {
               <SectionHeading
                 eyebrow="Step 01"
                 title="Define the geometry"
-                description="Set the diaphragm rectangle, then position and tune each resisting wall."
+                description="Set the diaphragm rectangle, then add, select, and edit each resisting wall."
               />
 
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div>
-                  <p className="control-label">Floor rectangle</p>
+                  <p className="control-label">Diaphragm rectangle</p>
                   <div className="grid grid-cols-2 gap-2">
                     <DimensionInput
                       label="Width"
@@ -246,7 +516,12 @@ export default function Home() {
                 </div>
 
                 <div className="border-t pt-5">
-                  <p className="control-label">Select wall</p>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <p className="control-label mb-0">Resisting walls</p>
+                    <Button size="xs" variant="outline" onClick={addWall}>
+                      <Plus /> Add
+                    </Button>
+                  </div>
                   <WallSelector
                     elements={model.elements}
                     selectedId={selectedId}
@@ -254,94 +529,119 @@ export default function Home() {
                   />
                 </div>
 
-                <ControlSlider
-                  label="Relative stiffness"
-                  detail={selectedElement.name}
-                  output={`${selectedElement.stiffness.toFixed(1)}k`}
-                  min={0.5}
-                  max={5}
-                  step={0.1}
-                  value={selectedElement.stiffness}
-                  onChange={(value) =>
-                    setStiffness((current) => ({ ...current, [selectedId]: value }))
-                  }
-                />
+                {selectedEditable ? (
+                  <div className="space-y-5 border-t pt-5">
+                    <label
+                      htmlFor="selected-wall-name"
+                      className="space-y-1.5 text-xs text-muted-foreground"
+                    >
+                      Wall name
+                      <Input
+                        id="selected-wall-name"
+                        value={selectedEditable.name}
+                        onChange={(event) =>
+                          updateElement(selectedEditable.id, (element) => ({
+                            ...element,
+                            name: event.target.value,
+                          }))
+                        }
+                        aria-invalid={!selectedEditable.name.trim()}
+                      />
+                    </label>
 
-                <ControlSlider
-                  label="Wall position"
-                  detail={`Move along the ${selectedIsHorizontal ? 'Y' : 'X'} axis`}
-                  output={`${selectedWallCoordinate.toFixed(0)} ft`}
-                  min={5}
-                  max={selectedWallLimit - 5}
-                  step={1}
-                  value={selectedWallCoordinate}
-                  onChange={(value) =>
-                    setWallPositions((current) => ({
-                      ...current,
-                      [selectedId]: clamp(
-                        value / selectedWallLimit,
-                        5 / selectedWallLimit,
-                        1 - 5 / selectedWallLimit,
-                      ),
-                    }))
-                  }
-                />
+                    <fieldset>
+                      <legend className="control-label">
+                        Resisting direction
+                      </legend>
+                      <SegmentedControl
+                        values={['X', 'Y'] as const}
+                        current={isXResisting(selectedEditable) ? 'X' : 'Y'}
+                        label={(value) => `${value}-resisting`}
+                        onChange={updateWallDirection}
+                      />
+                    </fieldset>
 
-                <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
-                  <Info className="mt-0.5 size-3.5 shrink-0" />
-                  Wall thickness represents relative stiffness; position changes both the center of stiffness and torsional lever arm.
-                </p>
+                    <StiffnessControl
+                      value={selectedEditable.stiffnessInput}
+                      onInput={(value) =>
+                        updateElement(selectedEditable.id, (element) => ({
+                          ...element,
+                          stiffnessInput: value,
+                        }))
+                      }
+                    />
+
+                    <NumericSlider
+                      label={`${isXResisting(selectedEditable) ? 'Y' : 'X'} coordinate`}
+                      detail="Perpendicular wall coordinate"
+                      value={wallCoordinate(selectedEditable)}
+                      min={0}
+                      max={
+                        isXResisting(selectedEditable)
+                          ? dimensions.height
+                          : dimensions.width
+                      }
+                      step={1}
+                      unit="ft"
+                      allowOutside
+                      onChange={updateWallCoordinate}
+                    />
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={duplicateWall}
+                      >
+                        <Copy /> Duplicate
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="text-destructive"
+                        onClick={requestDeleteWall}
+                      >
+                        <Trash2 /> Delete
+                      </Button>
+                    </div>
+
+                    {selectedWarnings.length > 0 && (
+                      <WallWarnings warnings={selectedWarnings} />
+                    )}
+                  </div>
+                ) : (
+                  <Alert>
+                    <Info />
+                    <AlertTitle>No wall selected</AlertTitle>
+                    <AlertDescription>
+                      Add a wall to continue editing the resisting system.
+                    </AlertDescription>
+                  </Alert>
+                )}
               </div>
 
-              <StepButton onClick={() => setActiveTab('loads')}>Continue to loads</StepButton>
+              <StepButton onClick={() => setActiveTab('loads')}>
+                Continue to loads
+              </StepButton>
             </aside>
 
             <PlanCanvas
               mode="geometry"
               model={model}
-              analysis={analysis}
-              massCenter={massCenter}
+              analysis={currentAnalysis}
               direction={direction}
-              forceMagnitude={forceMagnitude}
+              forceMagnitude={appliedForce}
               selectedId={selectedId}
               onSelect={setSelectedId}
             />
 
-            <aside className="workspace-summary">
-              <p className="eyebrow">Wall schedule</p>
-              <div className="mt-3 divide-y border-y">
-                {model.elements.map((element) => {
-                  const isHorizontal = Math.abs(element.axis.x) > 0.5;
-                  const coordinate = isHorizontal ? element.point.y : element.point.x;
-                  return (
-                    <button
-                      key={element.id}
-                      type="button"
-                      onClick={() => setSelectedId(element.id)}
-                      className="grid w-full grid-cols-[1fr_auto] items-center gap-3 py-3 text-left hover:text-primary"
-                    >
-                      <span>
-                        <span className="block text-sm font-medium">{element.name}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {isHorizontal ? 'X-resisting' : 'Y-resisting'} · {isHorizontal ? 'Y' : 'X'} = {coordinate.toFixed(0)} ft
-                        </span>
-                      </span>
-                      <span className="font-mono text-xs font-semibold">{element.stiffness.toFixed(1)}k</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-6 border bg-muted/40 p-4">
-                <p className="control-label">Current scope</p>
-                <ul className="space-y-2 text-xs leading-5 text-muted-foreground">
-                  <li>• Rigid diaphragm with three rigid-body degrees of freedom</li>
-                  <li>• Linear, positive wall stiffnesses</li>
-                  <li>• Orthogonal wall placement in the current interface</li>
-                  <li>• Any number of resisting elements in the calculation engine</li>
-                </ul>
-              </div>
-            </aside>
+            <WallSchedule
+              editableElements={elements}
+              model={model}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              validationIssues={validationIssues}
+            />
           </div>
         </TabsContent>
 
@@ -350,145 +650,227 @@ export default function Home() {
             <aside className="workspace-controls">
               <SectionHeading
                 eyebrow="Step 02"
-                title="Set loads and COM"
-                description="Define floor seismic weight and place the center of mass in plan."
+                title="Set demand and COM"
+                description="Enter the already-determined inertial force, its direction, and the center of mass."
               />
 
               <div className="space-y-6">
-                <div>
-                  <label className="control-label" htmlFor="floor-weight">Floor seismic weight</label>
+                <label
+                  htmlFor="applied-force"
+                  className="space-y-1.5 text-xs text-muted-foreground"
+                >
+                  <span className="control-label mb-0">
+                    Applied inertial force
+                  </span>
                   <UnitInput
-                    id="floor-weight"
-                    value={floorWeight}
+                    id="applied-force"
+                    value={appliedForce}
                     unit="kip"
-                    min={10}
-                    max={10000}
-                    step={10}
-                    onChange={(value) => setFloorWeight(clamp(value, 10, 10000))}
+                    min={0.1}
+                    step={1}
+                    onChange={setAppliedForce}
+                    invalid={
+                      !Number.isFinite(appliedForce) || appliedForce <= 0
+                    }
                   />
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                    Educational load scale: F = {LOAD_COEFFICIENT.toFixed(2)}W ={' '}
-                    <strong className="font-mono font-medium text-foreground">{forceMagnitude.toFixed(1)} kip</strong>
-                  </p>
-                </div>
+                  <span className="block leading-5">
+                    User-supplied demand. Force Path does not calculate the
+                    design force level.
+                  </span>
+                </label>
 
                 <fieldset>
                   <legend className="control-label">Load direction</legend>
                   <SegmentedControl
-                    values={['X', 'Y']}
+                    values={['X', 'Y'] as const}
                     current={direction}
-                    label={(value) => `${value} direction`}
-                    onChange={(value) => setDirection(value as Direction)}
+                    label={(value) => `+${value} direction`}
+                    onChange={setDirection}
                   />
                 </fieldset>
 
-                <ControlSlider
+                <NumericSlider
                   label="COM · X coordinate"
-                  detail="Mass centroid across floor width"
-                  output={`${massCenter.x.toFixed(0)} ft`}
-                  min={5}
-                  max={model.width - 5}
-                  step={1}
+                  detail="Measured from the left plan edge"
                   value={massCenter.x}
-                  onChange={(value) => setMassCenter((current) => ({ ...current, x: value }))}
+                  min={0}
+                  max={model.width}
+                  step={1}
+                  unit="ft"
+                  onChange={(value) =>
+                    setMassCenter((current) => ({ ...current, x: value }))
+                  }
                 />
 
-                <ControlSlider
+                <NumericSlider
                   label="COM · Y coordinate"
-                  detail="Mass centroid across floor depth"
-                  output={`${massCenter.y.toFixed(0)} ft`}
-                  min={5}
-                  max={model.height - 5}
-                  step={1}
+                  detail="Measured from the bottom plan edge"
                   value={massCenter.y}
-                  onChange={(value) => setMassCenter((current) => ({ ...current, y: value }))}
+                  min={0}
+                  max={model.height}
+                  step={1}
+                  unit="ft"
+                  onChange={(value) =>
+                    setMassCenter((current) => ({ ...current, y: value }))
+                  }
                 />
 
                 <fieldset>
-                  <legend className="control-label">Accidental eccentricity</legend>
+                  <legend className="control-label">
+                    Accidental eccentricity input
+                  </legend>
                   <SegmentedControl
-                    values={[-1, 0, 1]}
-                    current={accidentalSign}
-                    label={(value) => value === -1 ? '−5%' : value === 1 ? '+5%' : 'None'}
-                    onChange={(value) => setAccidentalSign(value as -1 | 0 | 1)}
+                    values={['none', 'distance', 'percent'] as const}
+                    current={accidentalMode}
+                    label={(value) =>
+                      value === 'none'
+                        ? 'None'
+                        : value === 'distance'
+                          ? 'Distance'
+                          : 'Percent'
+                    }
+                    onChange={setAccidentalMode}
                   />
                 </fieldset>
+
+                {accidentalMode !== 'none' && (
+                  <label className="space-y-1.5 text-xs text-muted-foreground">
+                    <span className="control-label mb-0">
+                      Accidental magnitude
+                    </span>
+                    <UnitInput
+                      value={
+                        accidentalMode === 'distance'
+                          ? accidentalDistance
+                          : accidentalPercent
+                      }
+                      unit={accidentalMode === 'distance' ? 'ft' : '%'}
+                      min={0}
+                      step={0.5}
+                      onChange={
+                        accidentalMode === 'distance'
+                          ? setAccidentalDistance
+                          : setAccidentalPercent
+                      }
+                    />
+                    <span className="block leading-5">
+                      Analysis distance = {accidentalMagnitude.toFixed(2)} ft
+                      perpendicular to the applied force.
+                    </span>
+                  </label>
+                )}
+
+                <fieldset>
+                  <legend className="control-label">Cases to analyze</legend>
+                  <SegmentedControl
+                    values={['negative', 'positive', 'envelope'] as const}
+                    current={caseMode}
+                    label={(value) =>
+                      value === 'negative'
+                        ? 'Negative'
+                        : value === 'positive'
+                          ? 'Positive'
+                          : 'Both / envelope'
+                    }
+                    onChange={setCaseMode}
+                  />
+                </fieldset>
+
+                <SignConventionHelp direction={direction} />
               </div>
 
-              <StepButton onClick={() => setActiveTab('results')}>Run diaphragm calculation</StepButton>
+              <StepButton onClick={() => setActiveTab('results')}>
+                Run diaphragm calculation
+              </StepButton>
             </aside>
 
             <PlanCanvas
               mode="loads"
               model={model}
-              analysis={analysis}
-              massCenter={massCenter}
+              analysis={currentAnalysis}
               direction={direction}
-              forceMagnitude={forceMagnitude}
+              forceMagnitude={appliedForce}
               selectedId={selectedId}
               onSelect={setSelectedId}
             />
 
             <aside className="workspace-summary">
               <p className="eyebrow">Load & center summary</p>
-              <SummaryGroup title="Applied floor load">
-                <SummaryRow label="Seismic weight, W" value={`${floorWeight.toFixed(1)} kip`} />
-                <SummaryRow label="Coefficient" value={LOAD_COEFFICIENT.toFixed(2)} />
-                <SummaryRow label={`${direction}-direction force`} value={`${forceMagnitude.toFixed(1)} kip`} emphasized />
-              </SummaryGroup>
-              <SummaryGroup title="Centers">
-                <SummaryRow label="COM" value={`(${massCenter.x.toFixed(1)}, ${massCenter.y.toFixed(1)}) ft`} />
+              <SummaryGroup title="Applied inertial load">
                 <SummaryRow
-                  label="Center of stiffness"
-                  value={`(${analysis.centerOfStiffness.x.toFixed(1)}, ${analysis.centerOfStiffness.y.toFixed(1)}) ft`}
-                />
-                <SummaryRow
-                  label="Inherent eccentricity"
-                  value={`${signed(analysis.inherentEccentricity)} ft`}
+                  label="User-supplied force"
+                  value={`${appliedForce.toFixed(1)} kip`}
                   emphasized
                 />
+                <SummaryRow label="Direction" value={`+${direction}`} />
                 <SummaryRow
-                  label="Accidental shift"
-                  value={`${signed(analysis.accidentalEccentricity)} ft`}
+                  label="COM"
+                  value={`(${massCenter.x.toFixed(1)}, ${massCenter.y.toFixed(1)}) ft`}
                 />
               </SummaryGroup>
-              <div className="border bg-muted/40 p-4 text-xs leading-5 text-muted-foreground">
-                COM is entered directly in this lesson. A later load-zone feature can calculate it from multiple weighted regions.
+              {currentAnalysis ? (
+                <SummaryGroup title="Calculated geometry">
+                  <SummaryRow
+                    label="Center of rigidity"
+                    value={`(${currentAnalysis.centerOfRigidity.x.toFixed(1)}, ${currentAnalysis.centerOfRigidity.y.toFixed(1)}) ft`}
+                  />
+                  <SummaryRow
+                    label="Inherent eccentricity"
+                    value={`${signed(currentAnalysis.inherentEccentricity)} ft`}
+                    emphasized
+                  />
+                  <SummaryRow
+                    label="Accidental magnitude"
+                    value={`${accidentalMagnitude.toFixed(2)} ft`}
+                  />
+                </SummaryGroup>
+              ) : (
+                <AnalysisAlert
+                  issues={validationIssues}
+                  appliedForce={appliedForce}
+                />
+              )}
+              <div className="mt-6 border bg-muted/40 p-4 text-xs leading-5 text-muted-foreground">
+                COM is independent of the force value and is entered directly.
+                No mass-to-force coefficient is assumed.
               </div>
             </aside>
           </div>
         </TabsContent>
 
         <TabsContent value="results" className="mt-0">
-          <div className="workspace-grid">
+          <div className="results-grid">
             <aside className="workspace-controls">
               <SectionHeading
                 eyebrow="Step 03"
-                title="Inspect diaphragm forces"
-                description="Choose a case and wall, then trace the direct and torsional contributions."
+                title="Review wall forces"
+                description="The schedule is primary; select a wall for a visual component check."
               />
-
               <div className="space-y-6">
                 <fieldset>
                   <legend className="control-label">Load direction</legend>
                   <SegmentedControl
-                    values={['X', 'Y']}
+                    values={['X', 'Y'] as const}
                     current={direction}
-                    label={(value) => `${value} direction`}
-                    onChange={(value) => setDirection(value as Direction)}
+                    label={(value) => `+${value} direction`}
+                    onChange={setDirection}
                   />
                 </fieldset>
-
                 <fieldset>
-                  <legend className="control-label">Displayed case</legend>
+                  <legend className="control-label">Result case</legend>
                   <SegmentedControl
-                    values={[-1, 0, 1]}
-                    current={accidentalSign}
-                    label={(value) => value === -1 ? '−5%' : value === 1 ? '+5%' : 'None'}
-                    onChange={(value) => setAccidentalSign(value as -1 | 0 | 1)}
+                    values={['negative', 'positive', 'envelope'] as const}
+                    current={caseMode}
+                    label={(value) =>
+                      value === 'negative'
+                        ? 'Negative'
+                        : value === 'positive'
+                          ? 'Positive'
+                          : 'Envelope'
+                    }
+                    onChange={setCaseMode}
                   />
                 </fieldset>
-
                 <div>
                   <p className="control-label">Selected wall</p>
                   <WallSelector
@@ -497,55 +879,159 @@ export default function Home() {
                     onSelect={setSelectedId}
                   />
                 </div>
-
-                <div className="border-y py-4">
-                  <SummaryRow label="Floor force" value={`${forceMagnitude.toFixed(1)} kip`} />
-                  <SummaryRow
-                    label="Inherent eccentricity"
-                    value={`${signed(analysis.inherentEccentricity)} ft`}
-                  />
-                  <SummaryRow
-                    label="Rigid-body rotation"
-                    value={analysis.displacement.theta.toExponential(2)}
-                  />
-                </div>
-
-                <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
-                  <Info className="mt-0.5 size-3.5 shrink-0" />
-                  The ±5% envelope is calculated automatically even when the displayed case is “None.”
-                </p>
+                {currentAnalysis && (
+                  <div className="border-y py-3">
+                    <SummaryRow
+                      label="Applied force"
+                      value={`${appliedForce.toFixed(1)} kip`}
+                    />
+                    <SummaryRow
+                      label="Center of rigidity"
+                      value={`(${currentAnalysis.centerOfRigidity.x.toFixed(1)}, ${currentAnalysis.centerOfRigidity.y.toFixed(1)}) ft`}
+                    />
+                    <SummaryRow
+                      label="Inherent eccentricity"
+                      value={`${signed(currentAnalysis.inherentEccentricity)} ft`}
+                    />
+                  </div>
+                )}
+                <SignConventionHelp direction={direction} />
               </div>
             </aside>
 
-            <PlanCanvas
-              mode="results"
-              model={model}
-              analysis={analysis}
-              massCenter={massCenter}
-              direction={direction}
-              forceMagnitude={forceMagnitude}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-            />
-
-            <ForceLedger
-              selectedElement={selectedElement}
-              selectedResult={selectedResult}
-              negativeEnvelope={negativeEnvelope}
-              positiveEnvelope={positiveEnvelope}
-              governingEnvelope={governingEnvelope}
-              analysis={analysis}
-              accidentalSign={accidentalSign}
-              componentScale={componentScale}
-            />
+            <section className="results-workspace">
+              {analysisBundle && currentAnalysis ? (
+                <>
+                  <ResultsTable
+                    negative={analysisBundle.negative}
+                    positive={analysisBundle.positive}
+                    accidentalMode={accidentalMode}
+                    accidentalMagnitude={accidentalMagnitude}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
+                  />
+                  <EquilibriumPanel
+                    analyses={
+                      caseMode === 'envelope' && accidentalMode !== 'none'
+                        ? [
+                            {
+                              label: 'Negative case',
+                              result: analysisBundle.negative,
+                            },
+                            {
+                              label: 'Positive case',
+                              result: analysisBundle.positive,
+                            },
+                          ]
+                        : [
+                            {
+                              label:
+                                accidentalMode === 'none'
+                                  ? 'No accidental eccentricity'
+                                  : `${caseMode === 'negative' ? 'Negative' : 'Positive'} case`,
+                              result: currentAnalysis,
+                            },
+                          ]
+                    }
+                  />
+                  <div className="results-detail-grid">
+                    <PlanCanvas
+                      mode="results"
+                      model={model}
+                      analysis={currentAnalysis}
+                      direction={direction}
+                      forceMagnitude={appliedForce}
+                      selectedId={selectedId}
+                      onSelect={setSelectedId}
+                    />
+                    {selectedElement && (
+                      <SelectedWallInspection
+                        selectedElement={selectedElement}
+                        current={currentAnalysis}
+                        negative={analysisBundle.negative}
+                        positive={analysisBundle.positive}
+                        caseMode={caseMode}
+                        accidentalMagnitude={accidentalMagnitude}
+                      />
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="p-5 sm:p-8">
+                  <AnalysisAlert
+                    issues={validationIssues}
+                    appliedForce={appliedForce}
+                    prominent
+                  />
+                </div>
+              )}
+            </section>
           </div>
         </TabsContent>
       </Tabs>
+
+      <AlertDialog
+        open={pendingDeleteId !== null}
+        onOpenChange={(open) => !open && setPendingDeleteId(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia>
+              <AlertTriangle />
+            </AlertDialogMedia>
+            <AlertDialogTitle>
+              Delete this wall and make the model unstable?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Removing this wall leaves the rigid diaphragm without a unique
+              three-degree-of-freedom resisting system. Results will be hidden
+              until the layout is stabilized.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep wall</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => pendingDeleteId && deleteWall(pendingDeleteId)}
+            >
+              Delete anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }
 
-function WorkflowTrigger({ value, number, label }: { value: WorkflowTab; number: string; label: string }) {
+function AnalysisBasis() {
+  return (
+    <div className="analysis-basis" aria-label="Analysis basis">
+      <span className="font-semibold text-foreground">Analysis basis</span>
+      <span>
+        <Check /> Rigid diaphragm confirmed by user
+      </span>
+      <span>
+        <Check /> Demand supplied by user
+      </span>
+      <span>
+        <Check /> Inertial load only
+      </span>
+      <span>
+        <X /> No transfer forces
+      </span>
+    </div>
+  );
+}
+
+function WorkflowTrigger({
+  value,
+  number,
+  label,
+}: {
+  value: WorkflowTab;
+  number: string;
+  label: string;
+}) {
   return (
     <TabsTrigger value={value} className="h-11 gap-2 px-1.5 text-xs sm:text-sm">
       <span className="grid size-5 place-items-center rounded-full border font-mono text-[10px] group-data-[variant=line]/tabs-list:data-active:border-primary group-data-[variant=line]/tabs-list:data-active:bg-primary group-data-[variant=line]/tabs-list:data-active:text-primary-foreground">
@@ -556,21 +1042,46 @@ function WorkflowTrigger({ value, number, label }: { value: WorkflowTab; number:
   );
 }
 
-function SectionHeading({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {
+function SectionHeading({
+  eyebrow,
+  title,
+  description,
+}: {
+  eyebrow: string;
+  title: string;
+  description: string;
+}) {
   return (
     <div className="mb-6">
       <p className="eyebrow">{eyebrow}</p>
       <h2 className="mt-1 text-lg font-semibold tracking-tight">{title}</h2>
-      <p className="mt-1 text-sm leading-5 text-muted-foreground">{description}</p>
+      <p className="mt-1 text-sm leading-5 text-muted-foreground">
+        {description}
+      </p>
     </div>
   );
 }
 
-function DimensionInput({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function DimensionInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
   return (
     <label className="space-y-1.5 text-xs text-muted-foreground">
       {label}
-      <UnitInput value={value} unit="ft" min={40} max={300} step={5} onChange={onChange} />
+      <UnitInput
+        value={value}
+        unit="ft"
+        min={10}
+        max={500}
+        step={5}
+        onChange={onChange}
+      />
     </label>
   );
 }
@@ -582,14 +1093,16 @@ function UnitInput({
   min,
   max,
   step,
+  invalid = false,
   onChange,
 }: {
   id?: string;
   value: number;
   unit: string;
-  min: number;
-  max: number;
+  min?: number;
+  max?: number;
   step: number;
+  invalid?: boolean;
   onChange: (value: number) => void;
 }) {
   return (
@@ -601,9 +1114,10 @@ function UnitInput({
         max={max}
         step={step}
         value={value}
+        aria-invalid={invalid}
         onChange={(event) => {
           const nextValue = Number(event.target.value);
-          if (Number.isFinite(nextValue) && nextValue > 0) onChange(nextValue);
+          if (Number.isFinite(nextValue)) onChange(nextValue);
         }}
         className="pr-10 font-mono"
       />
@@ -611,6 +1125,108 @@ function UnitInput({
         {unit}
       </span>
     </span>
+  );
+}
+
+function NumericSlider({
+  label,
+  detail,
+  value,
+  min,
+  max,
+  step,
+  unit,
+  allowOutside = false,
+  onChange,
+}: {
+  label: string;
+  detail: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  allowOutside?: boolean;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-2 flex items-end justify-between gap-3">
+        <div>
+          <p className="control-label mb-1">{label}</p>
+          <p className="text-xs text-muted-foreground">{detail}</p>
+        </div>
+        <div className="w-24">
+          <UnitInput
+            value={value}
+            unit={unit}
+            min={allowOutside ? undefined : min}
+            max={allowOutside ? undefined : max}
+            step={step}
+            onChange={onChange}
+          />
+        </div>
+      </div>
+      <Slider
+        min={min}
+        max={max}
+        step={step}
+        value={[clamp(value, min, max)]}
+        onValueChange={(rawValue) => onChange(sliderNumber(rawValue))}
+        aria-label={label}
+      />
+      <div className="mt-2 flex justify-between font-mono text-[10px] text-muted-foreground">
+        <span>{min}</span>
+        <span>{max}</span>
+      </div>
+    </div>
+  );
+}
+
+function StiffnessControl({
+  value,
+  onInput,
+}: {
+  value: string;
+  onInput: (value: string) => void;
+}) {
+  const parsed = Number(value);
+  const sliderValue =
+    Number.isFinite(parsed) && parsed > 0 ? clamp(parsed, 0.1, 10) : 0.1;
+  const invalid =
+    value.trim() === '' || !Number.isFinite(parsed) || parsed <= 0;
+  return (
+    <div>
+      <div className="mb-2 flex items-end justify-between gap-3">
+        <div>
+          <p className="control-label mb-1">Relative stiffness</p>
+          <p className="text-xs text-muted-foreground">
+            Unitless; only stiffness ratios affect force distribution
+          </p>
+        </div>
+        <Input
+          type="number"
+          value={value}
+          step={0.1}
+          aria-label="Relative stiffness value"
+          aria-invalid={invalid}
+          onChange={(event) => onInput(event.target.value)}
+          className="w-24 font-mono"
+        />
+      </div>
+      <Slider
+        min={0.1}
+        max={10}
+        step={0.1}
+        value={[sliderValue]}
+        onValueChange={(rawValue) => onInput(sliderNumber(rawValue).toFixed(1))}
+        aria-label="Relative stiffness slider"
+      />
+      <div className="mt-2 flex justify-between font-mono text-[10px] text-muted-foreground">
+        <span>0.1</span>
+        <span>10</span>
+      </div>
+    </div>
   );
 }
 
@@ -623,8 +1239,12 @@ function WallSelector({
   selectedId: string;
   onSelect: (id: string) => void;
 }) {
+  if (elements.length === 0)
+    return (
+      <p className="text-xs text-muted-foreground">No walls in the model.</p>
+    );
   return (
-    <div className="grid grid-cols-4 gap-1" aria-label="Select a wall">
+    <div className="grid grid-cols-2 gap-1" aria-label="Select a wall">
       {elements.map((element) => (
         <Button
           key={element.id}
@@ -633,8 +1253,9 @@ function WallSelector({
           variant={selectedId === element.id ? 'default' : 'outline'}
           onClick={() => onSelect(element.id)}
           aria-pressed={selectedId === element.id}
+          className="truncate"
         >
-          {element.name.split(' · ')[0]}
+          {element.name || 'Unnamed wall'}
         </Button>
       ))}
     </div>
@@ -653,7 +1274,12 @@ function SegmentedControl<T extends string | number>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className={`grid gap-1 bg-muted p-1 ${values.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+    <div
+      className="grid gap-1 bg-muted p-1"
+      style={{
+        gridTemplateColumns: `repeat(${values.length}, minmax(0, 1fr))`,
+      }}
+    >
       {values.map((value) => (
         <Button
           key={String(value)}
@@ -662,6 +1288,7 @@ function SegmentedControl<T extends string | number>({
           size="sm"
           onClick={() => onChange(value)}
           aria-pressed={current === value}
+          className="h-auto min-h-8 whitespace-normal px-2 text-[11px] leading-4"
         >
           {label(value)}
         </Button>
@@ -670,54 +1297,13 @@ function SegmentedControl<T extends string | number>({
   );
 }
 
-function ControlSlider({
-  label,
-  detail,
-  output,
-  min,
-  max,
-  step,
-  value,
-  onChange,
+function StepButton({
+  children,
+  onClick,
 }: {
-  label: string;
-  detail: string;
-  output: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  onChange: (value: number) => void;
+  children: React.ReactNode;
+  onClick: () => void;
 }) {
-  return (
-    <div>
-      <div className="mb-3 flex items-end justify-between gap-3">
-        <div>
-          <p className="control-label mb-1">{label}</p>
-          <p className="text-xs text-muted-foreground">{detail}</p>
-        </div>
-        <output className="font-mono text-sm font-semibold">{output}</output>
-      </div>
-      <Slider
-        min={min}
-        max={max}
-        step={step}
-        value={[value]}
-        onValueChange={(rawValue) => {
-          const nextValue = sliderNumber(rawValue);
-          if (Number.isFinite(nextValue)) onChange(nextValue);
-        }}
-        aria-label={label}
-      />
-      <div className="mt-2 flex justify-between font-mono text-[10px] text-muted-foreground">
-        <span>{min}</span>
-        <span>{max}</span>
-      </div>
-    </div>
-  );
-}
-
-function StepButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
   return (
     <Button className="mt-7 w-full" size="lg" onClick={onClick}>
       {children}
@@ -726,7 +1312,13 @@ function StepButton({ children, onClick }: { children: React.ReactNode; onClick:
   );
 }
 
-function SummaryGroup({ title, children }: { title: string; children: React.ReactNode }) {
+function SummaryGroup({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="mt-6">
       <p className="control-label">{title}</p>
@@ -735,20 +1327,172 @@ function SummaryGroup({ title, children }: { title: string; children: React.Reac
   );
 }
 
-function SummaryRow({ label, value, emphasized = false }: { label: string; value: string; emphasized?: boolean }) {
+function SummaryRow({
+  label,
+  value,
+  emphasized = false,
+}: {
+  label: string;
+  value: string;
+  emphasized?: boolean;
+}) {
   return (
     <div className="flex items-center justify-between gap-3 py-2.5 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <span className={`font-mono ${emphasized ? 'font-semibold text-primary' : 'font-medium'}`}>{value}</span>
+      <span
+        className={`text-right font-mono ${emphasized ? 'font-semibold text-primary' : 'font-medium'}`}
+      >
+        {value}
+      </span>
     </div>
   );
+}
+
+function WallWarnings({ warnings }: { warnings: string[] }) {
+  return (
+    <Alert variant="destructive">
+      <AlertTriangle />
+      <AlertTitle>Wall input needs attention</AlertTitle>
+      <AlertDescription>{warnings.join(' ')}</AlertDescription>
+    </Alert>
+  );
+}
+
+function WallSchedule({
+  editableElements,
+  model,
+  selectedId,
+  onSelect,
+  validationIssues,
+}: {
+  editableElements: EditableElement[];
+  model: DiaphragmModel;
+  selectedId: string;
+  onSelect: (id: string) => void;
+  validationIssues: ValidationIssue[];
+}) {
+  return (
+    <aside className="workspace-summary">
+      <div className="flex items-center justify-between gap-3">
+        <p className="eyebrow">Wall schedule</p>
+        <Badge
+          variant={validationIssues.length === 0 ? 'secondary' : 'destructive'}
+        >
+          {validationIssues.length === 0 ? 'Stable' : 'Check model'}
+        </Badge>
+      </div>
+      <div className="mt-3 divide-y border-y">
+        {editableElements.length === 0 && (
+          <p className="py-5 text-sm text-muted-foreground">
+            No walls. Use Add to begin.
+          </p>
+        )}
+        {editableElements.map((element) => {
+          const parsed = editableToElement(element);
+          const warnings = getWallWarnings(element, {
+            width: model.width,
+            height: model.height,
+          });
+          return (
+            <button
+              key={element.id}
+              type="button"
+              onClick={() => onSelect(element.id)}
+              className={`grid w-full grid-cols-[1fr_auto] items-center gap-3 px-2 py-3 text-left transition-colors hover:bg-muted/60 ${selectedId === element.id ? 'bg-muted text-primary' : ''}`}
+            >
+              <span>
+                <span className="flex items-center gap-1.5 text-sm font-medium">
+                  {element.name || 'Unnamed wall'}
+                  {warnings.length > 0 && (
+                    <AlertTriangle
+                      className="size-3.5 text-destructive"
+                      aria-label="Wall warning"
+                    />
+                  )}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {isXResisting(element) ? 'X-resisting' : 'Y-resisting'} ·{' '}
+                  {isXResisting(element) ? 'Y' : 'X'} ={' '}
+                  {wallCoordinate(element).toFixed(1)} ft
+                </span>
+              </span>
+              <span className="font-mono text-xs font-semibold">
+                {Number.isFinite(parsed.stiffness)
+                  ? parsed.stiffness.toFixed(2)
+                  : '—'}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-6 border bg-muted/40 p-4">
+        <p className="control-label">Calculation limitations</p>
+        <ul className="space-y-2 text-xs leading-5 text-muted-foreground">
+          <li>• User-confirmed rigid, single-level diaphragm</li>
+          <li>• Linear elements with unitless positive relative stiffness</li>
+          <li>• Inertial force distribution only</li>
+          <li>
+            • No demand generation, rigidity check, transfer force, collector,
+            chord, connection, or wall design
+          </li>
+        </ul>
+      </div>
+    </aside>
+  );
+}
+
+function SignConventionHelp({ direction }: { direction: Direction }) {
+  return (
+    <Alert>
+      <Info />
+      <AlertTitle>Coordinate and force signs</AlertTitle>
+      <AlertDescription>
+        +X is right, +Y is up in plan, and +Mz is counterclockwise. The applied
+        force acts in +{direction}. Positive accidental eccentricity shifts COM
+        in +{direction === 'X' ? 'Y' : 'X'}; wall force is positive along its
+        listed direction.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function AnalysisAlert({
+  issues,
+  appliedForce,
+  prominent = false,
+}: {
+  issues: ValidationIssue[];
+  appliedForce: number;
+  prominent?: boolean;
+}) {
+  const messages = issues.map((issue) => issue.message);
+  if (!Number.isFinite(appliedForce) || appliedForce <= 0)
+    messages.push('Applied inertial force must be greater than zero.');
+  if (messages.length === 0)
+    messages.push('The current inputs cannot be analyzed.');
+  return (
+    <Alert
+      variant="destructive"
+      className={prominent ? 'mx-auto max-w-2xl p-5' : 'mt-6'}
+    >
+      <AlertTriangle />
+      <AlertTitle>
+        Analysis unavailable — model is unstable or invalid
+      </AlertTitle>
+      <AlertDescription>{messages.join(' ')}</AlertDescription>
+    </Alert>
+  );
+}
+
+function pointToSvg(point: Point) {
+  return `${point.x} ${point.y}`;
 }
 
 function PlanCanvas({
   mode,
   model,
   analysis,
-  massCenter,
   direction,
   forceMagnitude,
   selectedId,
@@ -756,22 +1500,23 @@ function PlanCanvas({
 }: {
   mode: PlanMode;
   model: DiaphragmModel;
-  analysis: AnalysisResult;
-  massCenter: Point;
+  analysis: AnalysisResult | null;
   direction: Direction;
   forceMagnitude: number;
   selectedId: string;
   onSelect: (id: string) => void;
 }) {
-  const drawingUnit = Math.max(model.width, model.height) / asymmetricPreset.width;
+  const drawingUnit =
+    Math.max(model.width, model.height) / asymmetricPreset.width;
   const drawingMarginX = Math.max(8, model.width * 0.1);
   const drawingMarginY = Math.max(8, model.height * 0.12);
   const showLoads = mode !== 'geometry';
-  const title = mode === 'geometry'
-    ? 'Wall layout and stiffness'
-    : mode === 'loads'
-      ? 'Centers and applied load'
-      : 'Wall-force distribution';
+  const title =
+    mode === 'geometry'
+      ? 'Wall layout and relative stiffness'
+      : mode === 'loads'
+        ? 'Centers and applied load'
+        : 'Selected-case wall forces';
 
   return (
     <section className="min-w-0 bg-[var(--canvas)] p-3 sm:p-5 lg:p-6">
@@ -786,35 +1531,71 @@ function PlanCanvas({
               <span className="size-2.5 rounded-full bg-[var(--mass)]" /> COM
             </span>
           )}
-          <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full border-2 border-[var(--stiffness)]" /> COS
-          </span>
+          {analysis && (
+            <span className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full border-2 border-[var(--stiffness)]" />{' '}
+              CR
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="plan-grid relative min-h-[470px] overflow-hidden border bg-card p-3 sm:min-h-[590px] sm:p-6">
+      <div className="plan-grid relative min-h-[430px] overflow-hidden border bg-card p-3 sm:min-h-[520px] sm:p-6">
         <svg
-          className="h-full min-h-[440px] w-full sm:min-h-[540px]"
+          className="h-full min-h-[400px] w-full sm:min-h-[470px]"
           viewBox={`${-drawingMarginX} ${-drawingMarginY} ${model.width + drawingMarginX * 2} ${model.height + drawingMarginY * 2}`}
         >
           <title>{`${title} plan`}</title>
           <defs>
-            <marker id={`load-arrow-${mode}`} markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <marker
+              id={`load-arrow-${mode}`}
+              markerWidth="7"
+              markerHeight="7"
+              refX="5"
+              refY="3.5"
+              orient="auto"
+            >
               <path d="M0,0 L7,3.5 L0,7 Z" fill="var(--force)" />
             </marker>
-            <filter id={`selected-glow-${mode}`} x="-50%" y="-50%" width="200%" height="200%">
-              <feDropShadow dx="0" dy="0" stdDeviation="1.6" floodColor="var(--selected)" floodOpacity="0.7" />
+            <filter
+              id={`selected-glow-${mode}`}
+              x="-50%"
+              y="-50%"
+              width="200%"
+              height="200%"
+            >
+              <feDropShadow
+                dx="0"
+                dy="0"
+                stdDeviation="1.6"
+                floodColor="var(--selected)"
+                floodOpacity="0.7"
+              />
             </filter>
           </defs>
 
-          <rect x="0" y="0" width={model.width} height={model.height} fill="var(--paper)" stroke="var(--drawing)" strokeWidth={0.8 * drawingUnit} />
+          <rect
+            x="0"
+            y="0"
+            width={model.width}
+            height={model.height}
+            fill="var(--paper)"
+            stroke="var(--drawing)"
+            strokeWidth={0.8 * drawingUnit}
+          />
           <path
-            d={`M${model.width / 3} 0V${model.height} M${model.width * 2 / 3} 0V${model.height} M0 ${model.height / 2}H${model.width}`}
+            d={`M${model.width / 3} 0V${model.height} M${(model.width * 2) / 3} 0V${model.height} M0 ${model.height / 2}H${model.width}`}
             stroke="var(--grid-line)"
             strokeWidth={0.35 * drawingUnit}
             strokeDasharray={`${2 * drawingUnit} ${2 * drawingUnit}`}
           />
-          <text x={model.width / 2} y={-drawingMarginY * 0.45} textAnchor="middle" className="dimension-label" style={{ fontSize: `${2.8 * drawingUnit}px` }}>
+          <text
+            x={model.width / 2}
+            y={-drawingMarginY * 0.45}
+            textAnchor="middle"
+            className="dimension-label"
+            style={{ fontSize: `${2.8 * drawingUnit}px` }}
+          >
             {model.width.toFixed(0)} ft
           </text>
           <text
@@ -828,30 +1609,40 @@ function PlanCanvas({
             {model.height.toFixed(0)} ft
           </text>
 
-          {showLoads && (
+          {showLoads && analysis && (
             <line
-              x1={analysis.centerOfStiffness.x}
-              y1={analysis.centerOfStiffness.y}
-              x2={massCenter.x}
-              y2={massCenter.y}
+              x1={analysis.centerOfRigidity.x}
+              y1={analysis.centerOfRigidity.y}
+              x2={model.massCenter.x}
+              y2={model.massCenter.y}
               stroke="var(--eccentricity)"
               strokeWidth={0.8 * drawingUnit}
               strokeDasharray={`${2 * drawingUnit} ${1.5 * drawingUnit}`}
             />
           )}
 
-          {model.elements.map((element, index) => {
-            const result = analysis.elements[index];
+          {model.elements.map((element) => {
+            const result = analysis?.elements.find(
+              (candidate) => candidate.id === element.id,
+            );
             const selected = element.id === selectedId;
-            const isHorizontal = Math.abs(element.axis.x) > 0.5;
-            const labelX = isHorizontal ? element.point.x : element.point.x + 5 * drawingUnit;
-            const labelY = isHorizontal ? element.point.y - 5 * drawingUnit : element.point.y;
-            const label = mode === 'geometry'
-              ? `${element.name.split(' · ')[0]} · ${element.stiffness.toFixed(1)}k`
-              : mode === 'results'
-                ? `${element.name.split(' · ')[0]} ${signed(result.total)}`
-                : element.name.split(' · ')[0];
-
+            const horizontal = isXResisting(element);
+            const labelX = horizontal
+              ? element.point.x
+              : element.point.x + 5 * drawingUnit;
+            const labelY = horizontal
+              ? element.point.y - 5 * drawingUnit
+              : element.point.y;
+            const label =
+              mode === 'geometry'
+                ? `${element.name || 'Wall'} · ${Number.isFinite(element.stiffness) ? element.stiffness.toFixed(2) : 'invalid'}`
+                : mode === 'results' && result
+                  ? `${element.name || 'Wall'} ${signed(result.total)}`
+                  : element.name || 'Wall';
+            const validStiffness =
+              Number.isFinite(element.stiffness) && element.stiffness > 0
+                ? element.stiffness
+                : 0.25;
             return (
               <g key={element.id}>
                 <line
@@ -870,7 +1661,9 @@ function PlanCanvas({
                   x2={element.segment.end.x}
                   y2={element.segment.end.y}
                   stroke={selected ? 'var(--selected)' : 'var(--wall)'}
-                  strokeWidth={(1.5 + element.stiffness * 0.65) * drawingUnit}
+                  strokeWidth={
+                    (1.5 + Math.min(validStiffness, 10) * 0.5) * drawingUnit
+                  }
                   strokeLinecap="square"
                   filter={selected ? `url(#selected-glow-${mode})` : undefined}
                   className="pointer-events-none transition-all"
@@ -878,7 +1671,7 @@ function PlanCanvas({
                 <text
                   x={labelX}
                   y={labelY}
-                  textAnchor={isHorizontal ? 'middle' : 'start'}
+                  textAnchor={horizontal ? 'middle' : 'start'}
                   dominantBaseline="middle"
                   className="wall-label pointer-events-none"
                   style={{ fontSize: `${3 * drawingUnit}px` }}
@@ -889,28 +1682,90 @@ function PlanCanvas({
             );
           })}
 
-          <g transform={`translate(${analysis.centerOfStiffness.x} ${analysis.centerOfStiffness.y})`}>
-            <circle r={3.4 * drawingUnit} fill="var(--paper)" stroke="var(--stiffness)" strokeWidth={1.2 * drawingUnit} />
-            <path d={`M${-5 * drawingUnit} 0H${5 * drawingUnit} M0 ${-5 * drawingUnit}V${5 * drawingUnit}`} stroke="var(--stiffness)" strokeWidth={0.7 * drawingUnit} />
-            <text x={5 * drawingUnit} y={-5 * drawingUnit} className="point-label" style={{ fontSize: `${2.8 * drawingUnit}px` }}>COS</text>
-          </g>
+          {analysis && (
+            <g
+              transform={`translate(${analysis.centerOfRigidity.x} ${analysis.centerOfRigidity.y})`}
+            >
+              <circle
+                r={3.4 * drawingUnit}
+                fill="var(--paper)"
+                stroke="var(--stiffness)"
+                strokeWidth={1.2 * drawingUnit}
+              />
+              <path
+                d={`M${-5 * drawingUnit} 0H${5 * drawingUnit} M0 ${-5 * drawingUnit}V${5 * drawingUnit}`}
+                stroke="var(--stiffness)"
+                strokeWidth={0.7 * drawingUnit}
+              />
+              <text
+                x={5 * drawingUnit}
+                y={-5 * drawingUnit}
+                className="point-label"
+                style={{ fontSize: `${2.8 * drawingUnit}px` }}
+              >
+                CR
+              </text>
+            </g>
+          )}
 
           {showLoads && (
             <>
-              <g transform={`translate(${pointToSvg(massCenter)})`}>
-                <circle r={3.1 * drawingUnit} fill="var(--mass)" stroke="var(--paper)" strokeWidth={0.8 * drawingUnit} />
+              <g transform={`translate(${pointToSvg(model.massCenter)})`}>
+                <circle
+                  r={3.1 * drawingUnit}
+                  fill="var(--mass)"
+                  stroke="var(--paper)"
+                  strokeWidth={0.8 * drawingUnit}
+                />
                 <circle r={0.7 * drawingUnit} fill="var(--drawing)" />
-                <text x={5 * drawingUnit} y={6 * drawingUnit} className="point-label" style={{ fontSize: `${2.8 * drawingUnit}px` }}>COM</text>
+                <text
+                  x={5 * drawingUnit}
+                  y={6 * drawingUnit}
+                  className="point-label"
+                  style={{ fontSize: `${2.8 * drawingUnit}px` }}
+                >
+                  COM
+                </text>
               </g>
               {direction === 'X' ? (
                 <g>
-                  <line x1={-drawingMarginX * 0.8} y1={massCenter.y} x2={model.width * 0.07} y2={massCenter.y} stroke="var(--force)" strokeWidth={1.4 * drawingUnit} markerEnd={`url(#load-arrow-${mode})`} />
-                  <text x={-drawingMarginX * 0.8} y={massCenter.y - 4 * drawingUnit} className="load-label" style={{ fontSize: `${2.8 * drawingUnit}px` }}>{forceMagnitude.toFixed(1)} kip</text>
+                  <line
+                    x1={-drawingMarginX * 0.8}
+                    y1={model.massCenter.y}
+                    x2={model.width * 0.07}
+                    y2={model.massCenter.y}
+                    stroke="var(--force)"
+                    strokeWidth={1.4 * drawingUnit}
+                    markerEnd={`url(#load-arrow-${mode})`}
+                  />
+                  <text
+                    x={-drawingMarginX * 0.8}
+                    y={model.massCenter.y - 4 * drawingUnit}
+                    className="load-label"
+                    style={{ fontSize: `${2.8 * drawingUnit}px` }}
+                  >
+                    {forceMagnitude.toFixed(1)} kip
+                  </text>
                 </g>
               ) : (
                 <g>
-                  <line x1={massCenter.x} y1={model.height + drawingMarginY * 0.8} x2={massCenter.x} y2={model.height * 0.9} stroke="var(--force)" strokeWidth={1.4 * drawingUnit} markerEnd={`url(#load-arrow-${mode})`} />
-                  <text x={massCenter.x + 4 * drawingUnit} y={model.height + drawingMarginY * 0.7} className="load-label" style={{ fontSize: `${2.8 * drawingUnit}px` }}>{forceMagnitude.toFixed(1)} kip</text>
+                  <line
+                    x1={model.massCenter.x}
+                    y1={model.height + drawingMarginY * 0.8}
+                    x2={model.massCenter.x}
+                    y2={model.height * 0.9}
+                    stroke="var(--force)"
+                    strokeWidth={1.4 * drawingUnit}
+                    markerEnd={`url(#load-arrow-${mode})`}
+                  />
+                  <text
+                    x={model.massCenter.x + 4 * drawingUnit}
+                    y={model.height + drawingMarginY * 0.7}
+                    className="load-label"
+                    style={{ fontSize: `${2.8 * drawingUnit}px` }}
+                  >
+                    {forceMagnitude.toFixed(1)} kip
+                  </text>
                 </g>
               )}
             </>
@@ -919,122 +1774,342 @@ function PlanCanvas({
 
         <div className="absolute bottom-3 left-3 flex items-center gap-2 border bg-card/95 px-2.5 py-2 text-xs text-muted-foreground shadow-sm sm:bottom-5 sm:left-5">
           <CircleDot className="size-3.5 text-primary" />
-          {mode === 'geometry' ? 'Select a wall to edit it' : mode === 'results' ? 'Select a wall to inspect its forces' : 'Move COM to change eccentricity'}
+          {analysis
+            ? mode === 'geometry'
+              ? 'Select a wall to edit it'
+              : mode === 'results'
+                ? 'Select a wall to inspect its forces'
+                : 'COM and force are entered directly'
+            : 'Correct the model inputs to restore results'}
         </div>
       </div>
     </section>
   );
 }
 
-function ForceLedger({
+function ResultsTable({
+  negative,
+  positive,
+  accidentalMode,
+  accidentalMagnitude,
+  selectedId,
+  onSelect,
+}: {
+  negative: AnalysisResult;
+  positive: AnalysisResult;
+  accidentalMode: AccidentalMode;
+  accidentalMagnitude: number;
+  selectedId: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <section className="border-b bg-card p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="eyebrow">Complete wall-force schedule</p>
+          <h2 className="mt-1 text-xl font-semibold tracking-tight">
+            Negative, positive, and governing envelope
+          </h2>
+        </div>
+        <Badge variant="outline">
+          {accidentalMode === 'none'
+            ? 'No accidental eccentricity'
+            : `±${accidentalMagnitude.toFixed(2)} ft`}
+        </Badge>
+      </div>
+      <Table className="text-xs">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Wall</TableHead>
+            <TableHead>Dir.</TableHead>
+            <TableHead className="text-right">k rel.</TableHead>
+            <TableHead className="text-right">Direct</TableHead>
+            <TableHead className="text-right">Inherent</TableHead>
+            <TableHead className="text-right">Acc. −</TableHead>
+            <TableHead className="text-right">Total −</TableHead>
+            <TableHead className="text-right">Acc. +</TableHead>
+            <TableHead className="text-right">Total +</TableHead>
+            <TableHead className="text-right">|Governing|</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {negative.elements.map((negativeElement) => {
+            const positiveElement = positive.elements.find(
+              (element) => element.id === negativeElement.id,
+            )!;
+            const governing = Math.max(
+              Math.abs(negativeElement.total),
+              Math.abs(positiveElement.total),
+            );
+            return (
+              <TableRow
+                key={negativeElement.id}
+                data-state={
+                  selectedId === negativeElement.id ? 'selected' : undefined
+                }
+                className="cursor-pointer"
+                onClick={() => onSelect(negativeElement.id)}
+              >
+                <TableCell className="font-medium">
+                  {negativeElement.name}
+                </TableCell>
+                <TableCell>{negativeElement.direction}</TableCell>
+                <TableCell className="text-right font-mono">
+                  {negativeElement.relativeStiffness.toFixed(2)}
+                </TableCell>
+                <ForceCell value={negativeElement.direct} />
+                <ForceCell value={negativeElement.inherentTorsion} />
+                <ForceCell value={negativeElement.accidentalTorsion} />
+                <ForceCell value={negativeElement.total} strong />
+                <ForceCell value={positiveElement.accidentalTorsion} />
+                <ForceCell value={positiveElement.total} strong />
+                <TableCell className="text-right font-mono font-semibold text-primary">
+                  {governing.toFixed(2)}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+      <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+        Forces are kip. Signed values follow each wall’s +X or +Y resisting
+        direction. |Governing| is the larger absolute total from the two
+        accidental-eccentricity cases.
+      </p>
+    </section>
+  );
+}
+
+function ForceCell({
+  value,
+  strong = false,
+}: {
+  value: number;
+  strong?: boolean;
+}) {
+  return (
+    <TableCell
+      className={`text-right font-mono ${strong ? 'font-semibold' : ''}`}
+    >
+      {signed(value, 2)}
+    </TableCell>
+  );
+}
+
+function EquilibriumPanel({
+  analyses,
+}: {
+  analyses: { label: string; result: AnalysisResult }[];
+}) {
+  return (
+    <section className="border-b bg-[var(--verification)] p-4 sm:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="eyebrow">Equilibrium verification</p>
+          <h2 className="mt-1 text-lg font-semibold">
+            Applied versus recovered actions
+          </h2>
+        </div>
+        <p className="font-mono text-[10px] text-muted-foreground">
+          Tolerance: max({EQUILIBRIUM_ABSOLUTE_TOLERANCE.toExponential(0)},
+          scale × {EQUILIBRIUM_RELATIVE_TOLERANCE.toExponential(0)})
+        </p>
+      </div>
+      <div
+        className={`grid gap-4 ${analyses.length > 1 ? 'xl:grid-cols-2' : ''}`}
+      >
+        {analyses.map(({ label, result }) => (
+          <div key={label} className="border bg-card/90 p-3">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <p className="text-sm font-semibold">{label}</p>
+              <Badge
+                variant={
+                  result.equilibrium.passes ? 'secondary' : 'destructive'
+                }
+              >
+                {result.equilibrium.passes ? 'PASS' : 'FAIL'}
+              </Badge>
+            </div>
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Action</TableHead>
+                  <TableHead className="text-right">Applied</TableHead>
+                  <TableHead className="text-right">Recovered</TableHead>
+                  <TableHead className="text-right">Residual</TableHead>
+                  <TableHead className="text-right">Check</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(['fx', 'fy', 'mz'] as const).map((key) => {
+                  const component = result.equilibrium[key];
+                  return (
+                    <TableRow key={key}>
+                      <TableCell className="font-medium">
+                        {key === 'fx'
+                          ? 'Fx (kip)'
+                          : key === 'fy'
+                            ? 'Fy (kip)'
+                            : 'Mz (kip-ft)'}
+                      </TableCell>
+                      <TableCell className="text-right font-mono">
+                        {signed(component.applied, 3)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono">
+                        {signed(component.recovered, 3)}
+                      </TableCell>
+                      <TableCell className="text-right font-mono">
+                        {component.residual.toExponential(2)}
+                      </TableCell>
+                      <TableCell
+                        className={`text-right font-semibold ${component.passes ? 'text-[var(--success)]' : 'text-destructive'}`}
+                      >
+                        {component.passes ? 'PASS' : 'FAIL'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function SelectedWallInspection({
   selectedElement,
-  selectedResult,
-  negativeEnvelope,
-  positiveEnvelope,
-  governingEnvelope,
-  analysis,
-  accidentalSign,
-  componentScale,
+  current,
+  negative,
+  positive,
+  caseMode,
+  accidentalMagnitude,
 }: {
   selectedElement: ResistingElement;
-  selectedResult: AnalysisResult['elements'][number];
-  negativeEnvelope: AnalysisResult['elements'][number];
-  positiveEnvelope: AnalysisResult['elements'][number];
-  governingEnvelope: { label: string; value: number };
-  analysis: AnalysisResult;
-  accidentalSign: -1 | 0 | 1;
-  componentScale: number;
+  current: AnalysisResult;
+  negative: AnalysisResult;
+  positive: AnalysisResult;
+  caseMode: CaseMode;
+  accidentalMagnitude: number;
 }) {
+  const result = current.elements.find(
+    (element) => element.id === selectedElement.id,
+  )!;
+  const negativeResult = negative.elements.find(
+    (element) => element.id === selectedElement.id,
+  )!;
+  const positiveResult = positive.elements.find(
+    (element) => element.id === selectedElement.id,
+  )!;
+  const governing =
+    Math.abs(negativeResult.total) >= Math.abs(positiveResult.total)
+      ? negativeResult.total
+      : positiveResult.total;
+  const componentScale = Math.max(
+    Math.abs(result.direct),
+    Math.abs(result.inherentTorsion),
+    Math.abs(result.accidentalTorsion),
+    Math.abs(result.total),
+    1,
+  );
   return (
     <aside className="workspace-summary flex flex-col">
       <div className="border-b pb-5">
-        <p className="eyebrow">Force ledger</p>
+        <p className="eyebrow">Selected-wall inspection</p>
         <div className="mt-2 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold tracking-tight">{selectedElement.name}</h2>
+            <h2 className="text-lg font-semibold tracking-tight">
+              {selectedElement.name}
+            </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {selectedElement.axis.x ? 'X-resisting' : 'Y-resisting'} element
+              {isXResisting(selectedElement) ? 'X' : 'Y'}-resisting · k rel.{' '}
+              {selectedElement.stiffness.toFixed(2)}
             </p>
           </div>
           <output className="font-mono text-lg font-semibold text-primary">
-            {signed(selectedResult.total)}
-            <span className="ml-1 text-xs font-normal text-muted-foreground">kip</span>
+            {caseMode === 'envelope'
+              ? Math.abs(governing).toFixed(1)
+              : signed(result.total)}
+            <span className="ml-1 text-xs font-normal text-muted-foreground">
+              kip
+            </span>
           </output>
         </div>
       </div>
-
       <div className="space-y-5 py-5">
-        <ForceComponent label="Direct translation" value={selectedResult.direct} scale={componentScale} color="var(--direct)" />
-        <ForceComponent label="Inherent torsion" value={selectedResult.inherentTorsion} scale={componentScale} color="var(--torsion)" />
         <ForceComponent
-          label={`Accidental torsion ${accidentalSign === 0 ? '' : `(${accidentalSign > 0 ? '+' : '−'}5%)`}`}
-          value={selectedResult.accidentalTorsion}
+          label="Direct translation"
+          value={result.direct}
+          scale={componentScale}
+          color="var(--direct)"
+        />
+        <ForceComponent
+          label="Inherent torsion"
+          value={result.inherentTorsion}
+          scale={componentScale}
+          color="var(--torsion)"
+        />
+        <ForceComponent
+          label={`Accidental torsion (${signed(current.accidentalEccentricity)} ft)`}
+          value={result.accidentalTorsion}
           scale={componentScale}
           color="var(--accidental)"
         />
-
         <div className="border-y py-4">
-          <div className="flex items-center justify-between text-sm">
-            <span className="font-medium">Total wall force</span>
-            <span className="font-mono font-semibold">{signed(selectedResult.total)} kip</span>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            Direct translation and both torsional moments are solved separately, then added by linear superposition.
-          </p>
+          <SummaryRow
+            label={`Negative (−${accidentalMagnitude.toFixed(2)} ft)`}
+            value={`${signed(negativeResult.total)} kip`}
+          />
+          <SummaryRow
+            label={`Positive (+${accidentalMagnitude.toFixed(2)} ft)`}
+            value={`${signed(positiveResult.total)} kip`}
+          />
+          <SummaryRow
+            label="Absolute envelope"
+            value={`${Math.abs(governing).toFixed(1)} kip`}
+            emphasized
+          />
         </div>
-
-        <div>
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="control-label mb-0">±5% case envelope</p>
-            <Badge variant="secondary">{governingEnvelope.label} governs</Badge>
-          </div>
-          <div className="divide-y border-y font-mono text-xs">
-            <SummaryRow label="−5% case" value={`${signed(negativeEnvelope.total)} kip`} />
-            <SummaryRow label="+5% case" value={`${signed(positiveEnvelope.total)} kip`} />
-            <SummaryRow label="Envelope" value={`${signed(governingEnvelope.value)} kip`} emphasized />
-          </div>
-        </div>
-
         <div>
           <p className="control-label mb-3">Why this changed</p>
           <ul className="space-y-2.5 text-xs leading-5 text-muted-foreground">
             <li className="flex gap-2">
               <ArrowRight className="mt-1 size-3 shrink-0 text-primary" />
-              COM is {Math.abs(analysis.inherentEccentricity).toFixed(1)} ft from the center of stiffness perpendicular to the load.
+              COM is {Math.abs(current.inherentEccentricity).toFixed(1)} ft from
+              CR perpendicular to the load.
             </li>
             <li className="flex gap-2">
               <ArrowRight className="mt-1 size-3 shrink-0 text-primary" />
-              This wall is {Math.hypot(selectedElement.point.x - analysis.centerOfStiffness.x, selectedElement.point.y - analysis.centerOfStiffness.y).toFixed(1)} ft from the center of stiffness.
+              This wall is{' '}
+              {Math.hypot(
+                selectedElement.point.x - current.centerOfRigidity.x,
+                selectedElement.point.y - current.centerOfRigidity.y,
+              ).toFixed(1)}{' '}
+              ft from CR.
             </li>
             <li className="flex gap-2">
               <ArrowRight className="mt-1 size-3 shrink-0 text-primary" />
-              Its current relative stiffness is {selectedElement.stiffness.toFixed(1)}k.
+              Direct and torsional forces are combined by linear superposition.
             </li>
           </ul>
-        </div>
-      </div>
-
-      <div className="mt-auto border-t bg-[var(--verification)] p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="grid size-6 place-items-center rounded-full bg-[var(--success)] text-white">
-              <Check className="size-3.5" />
-            </span>
-            <div>
-              <p className="text-sm font-medium">Equilibrium closes</p>
-              <p className="font-mono text-[10px] text-muted-foreground">
-                residual {analysis.residual.toExponential(1)} kip
-              </p>
-            </div>
-          </div>
-          <Badge variant="outline" className="border-[var(--success)]/30 text-[var(--success)]">PASS</Badge>
         </div>
       </div>
     </aside>
   );
 }
 
-function ForceComponent({ label, value, scale, color }: { label: string; value: number; scale: number; color: string }) {
+function ForceComponent({
+  label,
+  value,
+  scale,
+  color,
+}: {
+  label: string;
+  value: number;
+  scale: number;
+  color: string;
+}) {
   const width = Math.max(2, (Math.abs(value) / scale) * 50);
   return (
     <div>
