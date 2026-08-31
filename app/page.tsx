@@ -1979,9 +1979,9 @@ function PlanCanvas({
               <feDropShadow
                 dx="0"
                 dy="0"
-                stdDeviation="1.6"
+                stdDeviation="2.2"
                 floodColor="var(--selected)"
-                floodOpacity="0.7"
+                floodOpacity="0.9"
               />
             </filter>
           </defs>
@@ -2055,6 +2055,8 @@ function PlanCanvas({
               Number.isFinite(element.stiffness) && element.stiffness > 0
                 ? element.stiffness
                 : 0.25;
+            const wallStrokeWidth =
+              (1.5 + Math.min(validStiffness, 10) * 0.5) * drawingUnit;
             return (
               <g
                 key={element.id}
@@ -2068,7 +2070,7 @@ function PlanCanvas({
                   y2={element.segment.end.y}
                   stroke="transparent"
                   strokeWidth={9 * drawingUnit}
-                  className="pointer-events-none"
+                  style={{ pointerEvents: 'stroke' }}
                 />
                 <line
                   x1={element.segment.start.x}
@@ -2077,7 +2079,7 @@ function PlanCanvas({
                   y2={element.segment.end.y}
                   stroke={selected ? 'var(--selected)' : 'var(--wall)'}
                   strokeWidth={
-                    (1.5 + Math.min(validStiffness, 10) * 0.5) * drawingUnit
+                    selected ? wallStrokeWidth + 2.4 * drawingUnit : wallStrokeWidth
                   }
                   strokeLinecap="square"
                   filter={selected ? `url(#selected-glow-${mode})` : undefined}
@@ -2089,7 +2091,11 @@ function PlanCanvas({
                   textAnchor={horizontal ? 'middle' : 'start'}
                   dominantBaseline="middle"
                   className="wall-label pointer-events-none"
-                  style={{ fontSize: `${3 * drawingUnit}px` }}
+                  fill={selected ? 'var(--selected)' : undefined}
+                  style={{
+                    fontSize: `${3 * drawingUnit}px`,
+                    fontWeight: selected ? 800 : undefined,
+                  }}
                 >
                   {label}
                 </text>
